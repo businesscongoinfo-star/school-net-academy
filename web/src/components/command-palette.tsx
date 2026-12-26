@@ -40,6 +40,7 @@ const PAGES: { title: string; subtitle: string; href: string; icon: typeof Users
   { title: 'Paiements', subtitle: 'Encaissements et relances', href: '/app/paiements', icon: Wallet, roles: ['admin', 'parent'] },
   { title: 'Paiements avancés', subtitle: 'Plans de frais, échéanciers, caisse, mobile money', href: '/app/paiements-avances', icon: ReceiptText, roles: ['admin'] },
   { title: 'Résultats', subtitle: 'Notes et bulletins', href: '/app/resultats', icon: GraduationCap, roles: ['admin', 'teacher', 'parent'] },
+  { title: 'Examens nationaux', subtitle: 'Résultats par niveau et relevés PDF', href: '/app/examens-nationaux', icon: GraduationCap, roles: ['admin'] },
   { title: 'Filières', subtitle: 'Programmes, diplômes et parcours', href: '/app/filieres', icon: Layers, roles: ['admin', 'teacher'] },
   { title: 'Facultés', subtitle: 'Départements et organisation académique', href: '/app/facultes', icon: Building2, roles: ['admin', 'teacher'] },
   { title: 'Unités', subtitle: 'Cours, modules et crédits', href: '/app/unites', icon: Layers, roles: ['admin', 'teacher'] },

@@ -137,6 +137,7 @@ const TITLES: Record<string, string> = {
   '/app/inscriptions': 'Inscriptions',
   '/app/paiements': 'Paiements',
   '/app/resultats': 'Résultats',
+  '/app/examens-nationaux': 'Examens nationaux',
   '/app/cours': 'Cours en ligne',
   '/app/ressources': 'Boutique de ressources pédagogiques',
   '/app/apprendre': 'Apprendre à la maison',

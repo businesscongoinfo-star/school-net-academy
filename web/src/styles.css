@@ -7342,7 +7342,7 @@ kbd {
   .ne-register-bar .btn { width: 100%; justify-content: center; }
   /* Tableaux en cartes : chaque ligne devient un bloc libellé. */
   .ne-table thead { display: none; }
-  .ne-table, .ne-table tbody { display: block; width: 100%; }
+  .table-wrap .ne-table, .ne-table tbody { display: block; width: 100%; min-width: 0; }
   .ne-table tr { display: grid; gap: 6px; padding: 12px 14px; border-bottom: 1px solid var(--line, #e5e7eb); }
   .ne-table td { display: grid; grid-template-columns: minmax(96px, 36%) minmax(0, 1fr); gap: 10px; align-items: center; padding: 0; border: 0; min-width: 0; overflow-wrap: anywhere; }
   .ne-table td::before { content: attr(data-label); color: #6b7c8a; font-size: 12px; font-weight: 600; }
@@ -7352,6 +7352,7 @@ kbd {
   .ne-table td.ne-actions::before { display: none; }
   .ne-table td .input { width: 100%; }
   .ne-table td[colspan] { display: block; }
+  .ne-table td { white-space: normal; }
 }
 
 /* Examens nationaux : niveaux du pays, recherche par matricule et import de liste. */

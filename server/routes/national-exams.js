@@ -21,6 +21,7 @@ import { requirePlatform } from '../platform.js';
 import { createPartnerKey, partnerKeyView, recentPartnerCalls, PARTNER_SCOPES } from '../partnerApi.js';
 import { matriculeRuleFor, nationalMatriculeError } from '../countryMatricule.js';
 import { renderResultPdfDataUrl } from '../nationalResultPdf.js';
+import { buildZip } from '../zipStore.js';
 
 const UNAVAILABLE = 'Résultats indisponibles pour le moment.';
 const PUBLISHED = 'publiee';
@@ -82,13 +83,18 @@ const MAX_SCHEDULE_DAYS = 366;
  * Une désactivation manuelle annule la programmation en attente ; une fois appliquée,
  * elle n'est jamais rejouée.
  */
+const DUE_SCHEDULE_SQL = `publish_at IS NOT NULL AND publish_applied = 0 AND publish_at <= ? AND status <> ?
+      AND EXISTS (SELECT 1 FROM national_exam_results r JOIN national_exam_candidates c ON c.id = r.candidate_id WHERE c.session_id = national_exam_sessions.id)`;
+
 export function applyScheduledPublications(at = new Date().toISOString()) {
+  const due = all(`SELECT id FROM national_exam_sessions WHERE ${DUE_SCHEDULE_SQL}`, at, PUBLISHED);
   run(`UPDATE national_exam_sessions SET status = ?, availability = ?, published_at = ?, publish_applied = 1, updated_at = ?
-    WHERE publish_at IS NOT NULL AND publish_applied = 0 AND publish_at <= ? AND status <> ?
-      AND EXISTS (SELECT 1 FROM national_exam_results r JOIN national_exam_candidates c ON c.id = r.candidate_id WHERE c.session_id = national_exam_sessions.id)`,
+    WHERE ${DUE_SCHEDULE_SQL}`,
   PUBLISHED, AVAILABLE, at, at, at, PUBLISHED);
   applyScheduledEnds(at);
   ensureNationalResultPdfs();
+  // Le passage ne concerne que les sessions qui viennent de devenir publiées.
+  for (const { id } of due) applyExamPassagesSafely(id);
 }
 
 /**
@@ -161,6 +167,80 @@ export function consultableResultPdfOf(candidateId, studentId, schoolId) {
     WHERE p.candidate_id = ? AND c.student_id = ? AND c.school_id = ? AND sess.status = ? AND sess.availability = ?
       AND (sess.end_at IS NULL OR sess.end_at > ?)`,
   candidateId, studentId, schoolId, PUBLISHED, AVAILABLE, now()) ?? null;
+}
+
+const PASSAGE_DONE = 'applique';
+const PASSAGE_TO_DO = 'a_traiter';
+
+/**
+ * Décision de passage d'un candidat publié. Seuls les admis changent de classe, et
+ * seulement quand le parcours du niveau est configuré par l'établissement, qu'il ne
+ * mène pas à une fin de cycle, et qu'une place est libre dans la classe cible.
+ * Tout autre cas est signalé « à traiter » : rien n'est déplacé à l'aveugle.
+ */
+export function passageOutcomeFor(row) {
+  if (row.decision !== 'admis') {
+    return { decision: 'redoublement', status: PASSAGE_DONE, targetClassId: null, reason: 'Ajourné : reste dans sa classe.' };
+  }
+  const hold = (reason) => ({ decision: 'a_traiter', status: PASSAGE_TO_DO, targetClassId: null, reason });
+  if (row.studentType === 'etudiant') return hold('Niveau universitaire : passage à décider par la direction.');
+  const sourceLevel = String(row.sourceLevel ?? '').trim();
+  if (!sourceLevel) return hold('Aucune classe enregistrée pour cet élève.');
+  const path = get('SELECT target_level AS targetLevel, graduates FROM promotion_paths WHERE school_id = ? AND source_level = ?', row.schoolId, sourceLevel);
+  if (!path) return hold(`Parcours de passage non configuré pour ${sourceLevel}.`);
+  if (path.graduates) return hold('Fin de cycle : décision à prendre par la direction.');
+  const target = String(path.targetLevel ?? '').trim();
+  const classes = all(`SELECT c.id, c.name, c.level, c.capacity,
+      (SELECT COUNT(*) FROM students s WHERE s.class_id = c.id AND s.school_id = c.school_id AND s.status = 'actif') AS active
+    FROM classes c WHERE c.school_id = ? ORDER BY c.name COLLATE NOCASE`, row.schoolId)
+    .filter((item) => String(item.level ?? '').trim() === target);
+  if (!classes.length) return hold(`Aucune classe de destination en ${target}.`);
+  // Même répartition que le passage annuel : la classe la moins remplie d'abord.
+  const seat = [...classes]
+    .sort((left, right) => Number(left.active) - Number(right.active) || String(left.name).localeCompare(String(right.name), 'fr'))
+    .find((item) => !(Number(item.capacity) > 0) || Number(item.active) < Number(item.capacity));
+  if (!seat) return hold(`Aucune place disponible en ${target}.`);
+  return { decision: 'promu', status: PASSAGE_DONE, targetClassId: seat.id, reason: `Admis à l’examen national : passage en ${target}.` };
+}
+
+/**
+ * Crée une décision de passage pour chaque candidat publié, une seule fois.
+ * Appelée au moment de la publication ; un échec ne bloque jamais la publication.
+ */
+export function applyExamPassages(sessionId) {
+  if (!sessionId) return;
+  const rows = all(`SELECT c.id AS candidateId, c.session_id AS sessionId, c.school_id AS schoolId,
+      s.id AS studentId, s.student_type AS studentType, s.class_id AS classId, cl.level AS sourceLevel, r.decision AS decision
+    FROM national_exam_results r
+    JOIN national_exam_candidates c ON c.id = r.candidate_id
+    JOIN national_exam_sessions sess ON sess.id = c.session_id AND sess.status = ?
+    JOIN students s ON s.id = c.student_id AND s.school_id = c.school_id AND s.status = 'actif'
+    LEFT JOIN classes cl ON cl.id = s.class_id AND cl.school_id = s.school_id
+    WHERE c.session_id = ? AND NOT EXISTS (SELECT 1 FROM national_exam_passages p WHERE p.candidate_id = c.id)
+    ORDER BY c.id`, PUBLISHED, sessionId);
+  for (const row of rows) {
+    const at = now();
+    const outcome = passageOutcomeFor(row);
+    run(`INSERT OR IGNORE INTO national_exam_passages(candidate_id, session_id, school_id, student_id, decision, status,
+        source_class_id, target_class_id, reason, applied_at) VALUES(?,?,?,?,?,?,?,?,?,?)`,
+    row.candidateId, row.sessionId, row.schoolId, row.studentId, outcome.decision, outcome.status,
+    row.classId ?? null, outcome.targetClassId, outcome.reason, at);
+    if (outcome.targetClassId) {
+      run('UPDATE students SET class_id = ?, updated_at = ? WHERE id = ? AND school_id = ?', outcome.targetClassId, at, row.studentId, row.schoolId);
+    }
+    recordAudit({
+      schoolId: row.schoolId, tenantId: row.schoolId, action: 'examen_national.passage', entity: 'national_exam_candidate',
+      entityId: row.candidateId, after: { decision: outcome.decision, status: outcome.status, targetClassId: outcome.targetClassId },
+    });
+  }
+}
+
+export function applyExamPassagesSafely(sessionId) {
+  try {
+    applyExamPassages(sessionId);
+  } catch (error) {
+    console.error('[examens] passage non appliqué', error?.message);
+  }
 }
 
 /**
@@ -308,6 +388,104 @@ publicRouter.post('/results', asyncHandler(async (req, res) => {
 
 const router = Router();
 
+/** Résultats de l'établissement : réservés à la direction, uniquement après publication. */
+function schoolResultsScope(req) {
+  const schoolId = req.user?.role === 'admin' ? schoolOf(req.user) : null;
+  if (!schoolId) throw forbidden('Réservé à la direction de l’établissement.');
+  return schoolId;
+}
+
+const SCHOOL_RESULT_SELECT = `SELECT c.id AS candidateId, c.candidate_code AS candidateCode, c.session_id AS sessionId,
+    sess.exam_name AS examName, sess.exam_year AS examYear, sess.country_name AS countryName, sess.passing_average AS passing,
+    s.first_name AS firstName, s.last_name AS lastName, s.matricule AS matricule, s.national_matricule AS nationalMatricule,
+    COALESCE(sc.level, cl.level) AS level, COALESCE(sc.name, cl.name) AS className,
+    r.average AS average, r.decision AS decision,
+    p.decision AS passageDecision, p.status AS passageStatus, p.reason AS passageReason, tc.name AS targetClassName,
+    (SELECT COUNT(*) FROM national_exam_result_pdfs pd WHERE pd.candidate_id = c.id) AS pdfCount
+  FROM national_exam_results r
+  JOIN national_exam_candidates c ON c.id = r.candidate_id
+  JOIN national_exam_sessions sess ON sess.id = c.session_id AND sess.status = ?
+  JOIN students s ON s.id = c.student_id AND s.school_id = c.school_id
+  LEFT JOIN classes cl ON cl.id = s.class_id AND cl.school_id = s.school_id
+  LEFT JOIN national_exam_passages p ON p.candidate_id = c.id
+  LEFT JOIN classes sc ON sc.id = p.source_class_id AND sc.school_id = c.school_id
+  LEFT JOIN classes tc ON tc.id = p.target_class_id AND tc.school_id = c.school_id
+  WHERE c.school_id = ?`;
+
+function schoolResultItem(row) {
+  return {
+    candidateId: row.candidateId,
+    candidateCode: row.candidateCode,
+    sessionId: row.sessionId,
+    examName: row.examName,
+    examYear: row.examYear,
+    countryName: row.countryName,
+    level: row.level ?? null,
+    className: row.className ?? null,
+    studentName: `${row.firstName} ${row.lastName}`.trim(),
+    matricule: row.matricule,
+    nationalMatricule: row.nationalMatricule ?? null,
+    average: row.average,
+    mention: mentionOf(row.average, row.passing),
+    decision: row.decision,
+    hasPdf: row.pdfCount > 0,
+    pdfUrl: row.pdfCount > 0 ? `/api/national-exams/school/results/${row.candidateId}/pdf` : null,
+    passage: row.passageDecision ? {
+      decision: row.passageDecision,
+      status: row.passageStatus,
+      reason: row.passageReason ?? null,
+      targetClassName: row.targetClassName ?? null,
+    } : null,
+  };
+}
+
+const pdfBytesOf = (data) => {
+  const match = String(data ?? '').match(/^data:application\/pdf;base64,([A-Za-z0-9+/]+={0,2})$/);
+  if (!match) throw notFound('Relevé introuvable.');
+  return Buffer.from(match[1], 'base64');
+};
+
+router.get('/school/results', asyncHandler(async (req, res) => {
+  const schoolId = schoolResultsScope(req);
+  const rows = all(`${SCHOOL_RESULT_SELECT}
+    ORDER BY sess.exam_year DESC, sess.exam_name COLLATE NOCASE, COALESCE(sc.level, cl.level) COLLATE NOCASE,
+      s.last_name COLLATE NOCASE, s.first_name COLLATE NOCASE`, PUBLISHED, schoolId);
+  res.set('Cache-Control', 'private, no-store');
+  res.json({ items: rows.map(schoolResultItem) });
+}));
+
+router.get('/school/results/archive', asyncHandler(async (req, res) => {
+  const schoolId = schoolResultsScope(req);
+  const sessionId = String(req.query.sessionId ?? '').trim();
+  const level = String(req.query.level ?? '').trim();
+  if (!sessionId || !level) throw badRequest('Choisissez une session et un niveau.');
+  const rows = all(`${SCHOOL_RESULT_SELECT} AND c.session_id = ?`, PUBLISHED, schoolId, sessionId)
+    .filter((row) => String(row.level ?? '').trim() === level);
+  const entries = [];
+  for (const row of rows) {
+    const doc = get('SELECT data FROM national_exam_result_pdfs WHERE candidate_id = ? AND school_id = ?', row.candidateId, schoolId);
+    if (!doc) continue;
+    const safe = `${row.lastName}-${row.firstName}`.normalize('NFKD').replace(/[^A-Za-z0-9]+/g, '-').replace(/^-|-$/g, '');
+    entries.push({ name: `${safe || 'eleve'}-${row.candidateCode}.pdf`, data: pdfBytesOf(doc.data) });
+  }
+  if (!entries.length) throw notFound('Aucun relevé disponible pour ce niveau.');
+  const first = rows[0];
+  const fileName = `releves-${first.examName}-${first.examYear}-${level}.zip`.replace(/[^A-Za-z0-9._-]+/g, '-');
+  res.set({ 'Content-Type': 'application/zip', 'Content-Disposition': `attachment; filename="${fileName}"`, 'Cache-Control': 'private, no-store' });
+  res.send(buildZip(entries));
+}));
+
+router.get('/school/results/:candidateId/pdf', asyncHandler(async (req, res) => {
+  const schoolId = schoolResultsScope(req);
+  const doc = get(`SELECT pd.file_name AS fileName, pd.data AS data FROM national_exam_result_pdfs pd
+    JOIN national_exam_candidates c ON c.id = pd.candidate_id
+    JOIN national_exam_sessions sess ON sess.id = c.session_id AND sess.status = ?
+    WHERE pd.candidate_id = ? AND pd.school_id = ?`, PUBLISHED, req.params.candidateId, schoolId);
+  if (!doc) throw notFound('Relevé introuvable.');
+  res.set({ 'Content-Type': 'application/pdf', 'Content-Disposition': `attachment; filename="${doc.fileName.replace(/"/g, '')}"`, 'Cache-Control': 'private, no-store', 'X-Content-Type-Options': 'nosniff' });
+  res.send(pdfBytesOf(doc.data));
+}));
+
 router.get('/sessions', asyncHandler(async (req, res) => {
   applyScheduledPublications();
   const rows = all('SELECT * FROM national_exam_sessions ORDER BY exam_year DESC, country_name COLLATE NOCASE, exam_name COLLATE NOCASE');
@@ -372,6 +550,7 @@ router.patch('/sessions/:id/status', requirePlatform('owner', 'manager'), asyncH
     status, status === PUBLISHED ? at : null, availability, at, session.id);
   applyScheduledEnds(at);
   ensureNationalResultPdfs();
+  if (status === PUBLISHED) applyExamPassagesSafely(session.id);
   recordAudit({ req, action: 'examen_national.statut', entity: 'national_exam_session', entityId: session.id,
     before: { status: session.status, availability: session.availability ?? 'attente' }, after: { status, availability } });
   res.json({ session: sessionPayload(sessionOrThrow(session.id)) });

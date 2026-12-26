@@ -575,6 +575,93 @@ try {
 
   const isolated = all('SELECT school_id AS schoolId FROM national_exam_candidates').every((row) => ['exam-a', 'exam-b'].includes(row.schoolId));
   if (!isolated) { failures += 1; console.error('  ✘ isolement des candidats'); } else console.log('  ✔ candidates carry a school boundary');
+  await checkAsync('publication moves admitted pupils along the school pathway, keeps the failed in place, and is applied once', async () => {
+    run(`INSERT INTO classes (id, name, level, capacity, created_at, updated_at, school_id) VALUES ('exam-cl-term', 'Terminale B', 'Terminale', 40, ?, ?, 'exam-a')`, ts, ts);
+    run(`INSERT INTO promotion_paths (id, school_id, source_level, target_level, graduates, updated_at) VALUES ('pp-exam-a', 'exam-a', 'Première', 'Terminale', 0, ?)`, ts);
+    const opened = await call('POST', '/api/national-exams/sessions', 'manager', { countryCode: 'CG', examName: 'Essai passage', examYear: 2030 });
+    assert.equal(opened.status, 201, JSON.stringify(opened.json));
+    const passSession = opened.json.session.id;
+    const register = async (matricule) => {
+      const res = await call('POST', `/api/national-exams/sessions/${passSession}/candidates`, 'adminA', { matricule });
+      assert.equal(res.status, 201, JSON.stringify(res.json));
+      return res.json.candidate.candidateCode;
+    };
+    const admittedFromPremiere = await register('BAC-A-003');
+    const failedInTerminale = await register('BAC-A-001');
+    const admittedNoPath = await register('BAC-A-002');
+    const put = await call('PUT', `/api/national-exams/sessions/${passSession}/results`, 'manager', { results: [
+      { candidateCode: admittedFromPremiere, average: 13 },
+      { candidateCode: failedInTerminale, average: 7 },
+      { candidateCode: admittedNoPath, average: 15 },
+    ] });
+    assert.equal(put.status, 200, JSON.stringify(put.json));
+    const published = await call('PATCH', `/api/national-exams/sessions/${passSession}/status`, 'manager', { status: 'publiee' });
+    assert.equal(published.status, 200, JSON.stringify(published.json));
+
+    const decisionOf = (studentId) => get(`SELECT p.decision AS decision, p.status AS status, p.target_class_id AS target FROM national_exam_passages p JOIN national_exam_candidates c ON c.id = p.candidate_id WHERE c.session_id = ? AND c.student_id = ?`, passSession, studentId);
+    const moved = decisionOf('exam-s4');
+    assert.deepEqual({ decision: moved.decision, status: moved.status, target: moved.target }, { decision: 'promu', status: 'applique', target: 'exam-cl-term' });
+    assert.equal(get('SELECT class_id AS classId FROM students WHERE id = ?', 'exam-s4').classId, 'exam-cl-term');
+    const kept = decisionOf('exam-s1');
+    assert.deepEqual({ decision: kept.decision, status: kept.status }, { decision: 'redoublement', status: 'applique' });
+    assert.equal(get('SELECT class_id AS classId FROM students WHERE id = ?', 'exam-s1').classId, 'exam-cl-a');
+    const held = decisionOf('exam-s2');
+    assert.deepEqual({ decision: held.decision, status: held.status }, { decision: 'a_traiter', status: 'a_traiter' });
+    assert.equal(get('SELECT class_id AS classId FROM students WHERE id = ?', 'exam-s2').classId, 'exam-cl-a');
+
+    // Une seconde passe ne doit ni dupliquer ni déplacer une seconde fois.
+    const { applyExamPassages } = await import('../server/routes/national-exams.js');
+    applyExamPassages();
+    assert.equal(get('SELECT COUNT(*) AS n FROM national_exam_passages WHERE session_id = ?', passSession).n, 3);
+    assert.equal(get('SELECT class_id AS classId FROM students WHERE id = ?', 'exam-s4').classId, 'exam-cl-term');
+
+    const listed = await call('GET', '/api/national-exams/school/results', 'adminA');
+    assert.equal(listed.status, 200, JSON.stringify(listed.json));
+    const mine = listed.json.items.filter((item) => item.sessionId === passSession);
+    assert.equal(mine.length, 3);
+    assert.ok(mine.every((item) => item.level === 'Première' || item.level === 'Terminale'));
+    assert.equal(mine.find((item) => item.candidateCode === admittedFromPremiere).passage.targetClassName, 'Terminale B');
+    assert.equal(mine.find((item) => item.candidateCode === admittedNoPath).passage.status, 'a_traiter');
+    const otherSchool = await call('GET', '/api/national-exams/school/results', 'adminB');
+    assert.equal(otherSchool.json.items.filter((item) => item.sessionId === passSession).length, 0);
+    const teacher = await call('GET', '/api/national-exams/school/results', 'teacherA');
+    assert.equal(teacher.status, 403);
+
+    const pdfOk = await fetch(`${base}${mine[0].pdfUrl}`, { headers: { 'x-test-user': 'adminA' } });
+    assert.equal(pdfOk.status, 200);
+    assert.match(pdfOk.headers.get('content-type'), /application\/pdf/);
+    const pdfOther = await fetch(`${base}/api/national-exams/school/results/${mine[0].candidateId}/pdf`, { headers: { 'x-test-user': 'adminB' } });
+    assert.equal(pdfOther.status, 404);
+    const archive = await fetch(`${base}/api/national-exams/school/results/archive?sessionId=${passSession}&level=Terminale`, { headers: { 'x-test-user': 'adminA' } });
+    assert.equal(archive.status, 200);
+    assert.match(archive.headers.get('content-type'), /application\/zip/);
+    const zipBytes = Buffer.from(await archive.arrayBuffer());
+    assert.equal(zipBytes.subarray(0, 4).toString('hex'), '504b0304');
+    assert.ok(zipBytes.includes(Buffer.from('.pdf')));
+    const noLevel = await fetch(`${base}/api/national-exams/school/results/archive?sessionId=${passSession}`, { headers: { 'x-test-user': 'adminA' } });
+    assert.equal(noLevel.status, 400);
+  });
+
+  await checkAsync('publishing one session never moves pupils of sessions already published', async () => {
+    const earlier = await call('POST', '/api/national-exams/sessions', 'manager', { countryCode: 'CG', examName: 'Ancien examen', examYear: 2025 });
+    assert.equal(earlier.status, 201, JSON.stringify(earlier.json));
+    const reg = await call('POST', `/api/national-exams/sessions/${earlier.json.session.id}/candidates`, 'adminA', { matricule: 'BAC-A-004' });
+    assert.equal(reg.status, 201, JSON.stringify(reg.json));
+    const put = await call('PUT', `/api/national-exams/sessions/${earlier.json.session.id}/results`, 'manager', { results: [{ candidateCode: reg.json.candidate.candidateCode, average: 16 }] });
+    assert.equal(put.status, 200, JSON.stringify(put.json));
+    // Publiée avant la fonctionnalité : aucune décision de passage ne doit être créée pour elle.
+    run("UPDATE national_exam_sessions SET status = 'publiee', published_at = ? WHERE id = ?", '2025-07-01T10:00:00.000Z', earlier.json.session.id);
+    const classBefore = get('SELECT class_id AS classId FROM students WHERE id = ?', 'exam-s6').classId;
+    const other = await call('POST', '/api/national-exams/sessions', 'manager', { countryCode: 'CG', examName: 'Nouvel examen', examYear: 2031 });
+    const otherReg = await call('POST', `/api/national-exams/sessions/${other.json.session.id}/candidates`, 'adminA', { matricule: 'BAC-A-004' });
+    await call('PUT', `/api/national-exams/sessions/${other.json.session.id}/results`, 'manager', { results: [{ candidateCode: otherReg.json.candidate.candidateCode, average: 9 }] });
+    const published = await call('PATCH', `/api/national-exams/sessions/${other.json.session.id}/status`, 'manager', { status: 'publiee' });
+    assert.equal(published.status, 200, JSON.stringify(published.json));
+    assert.equal(get('SELECT COUNT(*) AS n FROM national_exam_passages WHERE session_id = ?', earlier.json.session.id).n, 0);
+    assert.equal(get('SELECT class_id AS classId FROM students WHERE id = ?', 'exam-s6').classId, classBefore);
+    assert.equal(get('SELECT COUNT(*) AS n FROM national_exam_passages WHERE session_id = ?', other.json.session.id).n, 1);
+  });
+
 } finally {
   if (server) await new Promise((resolve) => server.close(resolve));
   closeDatabase();

@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ApiError, del, get, post, put } from '../lib/api';
 import { Button, Field, Input } from '../components/ui';
@@ -54,6 +54,123 @@ function NationalMatriculeInput({ studentId, value, onSaved }: { studentId: stri
   );
 }
 
+type SchoolResultItem = {
+  candidateId: string;
+  candidateCode: string;
+  sessionId: string;
+  examName: string;
+  examYear: number;
+  countryName: string;
+  level: string | null;
+  className: string | null;
+  studentName: string;
+  matricule: string;
+  nationalMatricule: string | null;
+  average: number;
+  mention: string;
+  decision: 'admis' | 'ajourne';
+  hasPdf: boolean;
+  pdfUrl: string | null;
+  passage: { decision: string; status: string; reason: string | null; targetClassName: string | null } | null;
+};
+
+type ResultGroup = { key: string; sessionId: string; examName: string; examYear: number; level: string | null; items: SchoolResultItem[] };
+
+/**
+ * Résultats de l'établissement, classés par niveau d'examen. Les admis passent au
+ * niveau suivant selon le parcours configuré ; les ajournés restent dans leur classe.
+ * Chaque relevé se télécharge seul, ou tous ceux d'un niveau en une archive.
+ */
+function SchoolExamResults() {
+  const language = useLanguageForStaticUI();
+  const __snaT = (text: string, values?: Readonly<Record<string, string | number>>) => translateStaticUI(language, text, values);
+  const results = useQuery({
+    queryKey: ['school-national-exams', 'results'],
+    queryFn: () => get<{ items: SchoolResultItem[] }>('/national-exams/school/results'),
+  });
+
+  const groups = useMemo<ResultGroup[]>(() => {
+    const byKey = new Map<string, ResultGroup>();
+    for (const item of results.data?.items ?? []) {
+      const key = `${item.sessionId}|${item.level ?? ''}`;
+      if (!byKey.has(key)) {
+        byKey.set(key, { key, sessionId: item.sessionId, examName: item.examName, examYear: item.examYear, level: item.level, items: [] });
+      }
+      byKey.get(key)?.items.push(item);
+    }
+    return [...byKey.values()];
+  }, [results.data]);
+
+  const passageText = (item: SchoolResultItem) => {
+    if (!item.passage) return __snaT('Non enregistré');
+    if (item.passage.status === 'a_traiter') return `${__snaT('À traiter')} : ${item.passage.reason ?? ''}`;
+    if (item.passage.decision === 'promu') return `${__snaT('Passé en')} ${item.passage.targetClassName ?? ''}`;
+    return __snaT('Reste dans sa classe');
+  };
+
+  return (
+    <section className="card" aria-labelledby="school-results-title">
+      <h2 id="school-results-title">{__snaT('Résultats par niveau')}</h2>
+      <p className="muted">{__snaT('Les résultats de vos élèves, classés par niveau d’examen. Les admis passent au niveau suivant selon le parcours de l’établissement ; les ajournés restent dans leur classe.')}</p>
+
+      {!results.data?.items.length && !results.isLoading && (
+        <p className="muted">{__snaT('Aucun résultat publié pour vos élèves.')}</p>
+      )}
+
+      {groups.map((group) => {
+        const admis = group.items.filter((item) => item.decision === 'admis').length;
+        const archiveUrl = group.level
+          ? `/api/national-exams/school/results/archive?sessionId=${encodeURIComponent(group.sessionId)}&level=${encodeURIComponent(group.level)}`
+          : null;
+        return (
+          <div key={group.key} className="stack-16" style={{ marginTop: 18 }}>
+            <div className="row gap-8" style={{ flexWrap: 'wrap', justifyContent: 'space-between' }}>
+              <h3 style={{ margin: 0 }}>{group.examName} {group.examYear} · {group.level ?? __snaT('Sans niveau')}</h3>
+              {archiveUrl && <a className="btn btn-secondary" href={archiveUrl} download>{__snaT('Télécharger les relevés du niveau')}</a>}
+            </div>
+            <p className="muted small" style={{ margin: 0 }}>
+              {admis} {__snaT('admis')} · {group.items.length - admis} {__snaT('ajourné(s)')}
+            </p>
+            <div className="table-wrap">
+              <table className="table ne-table">
+                <thead>
+                  <tr>
+                    <th>{__snaT('Élève')}</th>
+                    <th>{__snaT('Code candidat')}</th>
+                    <th>{__snaT('Résultat')}</th>
+                    <th>{__snaT('Passage')}</th>
+                    <th>{__snaT('Relevé PDF')}</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {group.items.map((item) => (
+                    <tr key={item.candidateId}>
+                      <td data-label={__snaT('Élève')}>
+                        {item.studentName}
+                        <div className="muted small">{item.matricule}{item.className ? ` · ${item.className}` : ''}</div>
+                      </td>
+                      <td data-label={__snaT('Code candidat')}><code>{item.candidateCode}</code></td>
+                      <td data-label={__snaT('Résultat')}>
+                        {item.average.toFixed(2)} / 20 · {item.mention} · {item.decision === 'admis' ? __snaT('Admis') : __snaT('Ajourné')}
+                      </td>
+                      <td data-label={__snaT('Passage')}>{passageText(item)}</td>
+                      <td data-label={__snaT('Relevé PDF')} className="ne-actions">
+                        {item.pdfUrl
+                          ? <a className="btn btn-ghost btn-sm" href={item.pdfUrl} download>{__snaT('Télécharger')}</a>
+                          : <span className="muted small">{__snaT('Indisponible')}</span>}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        );
+      })}
+    </section>
+  );
+}
+
 export function SchoolNationalExams() {
   const language = useLanguageForStaticUI();
   const __snaT = (text: string) => translateStaticUI(language, text);
@@ -101,6 +218,7 @@ export function SchoolNationalExams() {
   });
 
   return (
+    <>
     <section className="card" aria-labelledby="school-exams-title">
       <h2 id="school-exams-title">{__snaT('Examens nationaux')}</h2>
       <p className="muted">{__snaT('Inscrivez vos élèves candidats par leur matricule. Chaque inscription reçoit un code candidat. Les résultats sont visibles ici après leur publication.')}</p>
@@ -189,5 +307,7 @@ export function SchoolNationalExams() {
         </div>
       )}
     </section>
+    <SchoolExamResults />
+    </>
   );
 }
