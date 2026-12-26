@@ -4,7 +4,7 @@ import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   Plus, Pencil, Trash2, Library as LibraryIcon, BookOpen, Users, AlertTriangle, RotateCcw, ArrowLeftRight,
-  Download,
+  Download, Paperclip,
 } from 'lucide-react';
 import { del, get, patch, post, qs, ApiError } from '../lib/api';
 import type { Book, Loan, Meta } from '../lib/types';
@@ -18,6 +18,7 @@ import {
   TableSkeleton, Tabs,
 } from '../components/ui';
 import { ConfirmDialog, Modal } from '../components/overlays';
+import { MediaFields, persistMedia, useMediaDraft } from '../components/media-fields';
 import { useToast } from '../components/toast';
 import { StaticText } from '../components/static-text';
 
@@ -56,6 +57,7 @@ export function Library() {
   const [bookForm, setBookForm] = useState<BookForm>(emptyBook);
   const [bookError, setBookError] = useState<string | null>(null);
   const [toDelete, setToDelete] = useState<Book | null>(null);
+  const bookMedia = useMediaDraft(editingBook);
 
   const [loanOpen, setLoanOpen] = useState(false);
   const [loanBookId, setLoanBookId] = useState('');
@@ -95,6 +97,7 @@ export function Library() {
     setEditingBook(null);
     setBookForm(emptyBook);
     setBookError(null);
+    bookMedia.reset();
     setBookOpen(true);
   }
 
@@ -105,13 +108,27 @@ export function Library() {
       copiesTotal: String(book.copiesTotal), shelf: book.shelf ?? '',
     });
     setBookError(null);
+    bookMedia.reset();
     setBookOpen(true);
   }
 
   const saveBook = useMutation({
-    mutationFn: (payload: BookForm) => (
-      editingBook ? patch(`/library/books/${editingBook.id}`, payload) : post('/library/books', payload)
-    ),
+    mutationFn: async (payload: BookForm) => {
+      const result = editingBook
+        ? await patch<{ book: Book }>(`/library/books/${editingBook.id}`, payload)
+        : await post<{ book: Book }>('/library/books', payload);
+      const bookId = editingBook?.id ?? result.book.id;
+      try {
+        await persistMedia(`/library/books/${bookId}`, editingBook, bookMedia.draft);
+      } catch (error) {
+        // L'ouvrage est déjà enregistré : la fiche passe en modification pour reprendre les fichiers.
+        setEditingBook(result.book);
+        bookMedia.reset();
+        invalidate();
+        throw new Error(`${__snaT('L’ouvrage est enregistré, mais un fichier n’a pas pu être ajouté.')} ${(error as ApiError).message ?? ''}`.trim());
+      }
+      return result;
+    },
     onSuccess: () => {
       invalidate();
       toast.success(editingBook ? 'Ouvrage mis à jour' : 'Ouvrage ajouté', bookForm.title);
@@ -298,8 +315,25 @@ export function Library() {
                     {books.map((book) => (
                       <tr key={book.id}>
                         <td>
-                          <div className="cell-main">{book.title}</div>
-                          <div className="cell-sub">{book.author ?? 'Auteur inconnu'}{book.isbn ? ` · ${book.isbn}` : ''}</div>
+                          <div className="book-cell">
+                            {book.coverUrl
+                              ? <img className="media-thumb" src={book.coverUrl} alt="" loading="lazy" />
+                              : <span className="media-thumb is-placeholder" aria-hidden="true"><BookOpen size={16} /></span>}
+                            <div className="book-cell-text">
+                              <div className="cell-main">{book.title}</div>
+                              <div className="cell-sub">{book.author ?? 'Auteur inconnu'}{book.isbn ? ` · ${book.isbn}` : ''}</div>
+                              {(book.supports ?? []).length > 0 && (
+                                <div className="book-supports">
+                                  {(book.supports ?? []).slice(0, 2).map((support) => (
+                                    <a key={support.id} href={support.url} target="_blank" rel="noopener noreferrer" className="book-support-link">
+                                      <Paperclip size={12} aria-hidden="true" />{support.title || support.fileName}
+                                    </a>
+                                  ))}
+                                  {(book.supports ?? []).length > 2 && <span className="tiny muted">+{(book.supports ?? []).length - 2}</span>}
+                                </div>
+                              )}
+                            </div>
+                          </div>
                         </td>
                         <td className="hide-sm">
                           {book.category ? <Badge tone="neutral">{book.category}</Badge> : <span className="muted">—</span>}
@@ -479,6 +513,7 @@ export function Library() {
           <Field label={t("Exemplaires")} htmlFor="bCopies" className="span-2">
             <Input id="bCopies" type="number" min={1} max={500} value={bookForm.copiesTotal} onChange={(event) => setBookForm({ ...bookForm, copiesTotal: event.target.value })} />
           </Field>
+          <MediaFields media={bookMedia} idPrefix="b" kind="book" />
         </div>
       </Modal>
 

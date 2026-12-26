@@ -7521,3 +7521,53 @@ kbd {
   .learning-tutor-chatbar .btn { font-size: 12px; min-height: 40px; }
   .learning-tutor-messages { max-height: 60vh; }
 }
+
+/* ===== Couvertures et supports : bibliothèque et cours en ligne ===== */
+.course-cover.has-image { background-size: cover; background-position: center; height: 110px; }
+.course-cover.has-image::after { display: none; }
+
+.media-cover-field { display: flex; gap: 14px; align-items: center; flex-wrap: wrap; }
+.media-cover-preview {
+  width: 96px; height: 64px; border-radius: 10px; overflow: hidden; flex: 0 0 auto;
+  border: 1px dashed var(--line-strong); background: var(--surface-2); display: grid; place-items: center; color: var(--ink-400);
+}
+.media-cover-preview img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.media-cover-actions { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.media-file-label { cursor: pointer; display: inline-flex; align-items: center; gap: 6px; }
+
+.media-supports { display: flex; flex-direction: column; gap: 8px; }
+.media-support-row {
+  display: grid; grid-template-columns: auto minmax(0, 1fr) auto auto; gap: 8px; align-items: center;
+  padding: 8px 10px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface);
+}
+.media-support-row.is-removed { opacity: 0.6; }
+.media-support-row .media-support-name { overflow-wrap: anywhere; color: var(--ink-800); font-weight: 600; font-size: 13.5px; }
+.media-support-row .media-support-title { min-width: 0; }
+.media-support-name { text-decoration: none; }
+a.media-support-name:hover { text-decoration: underline; }
+
+.media-thumb { width: 36px; height: 50px; border-radius: 6px; object-fit: cover; flex: 0 0 auto; border: 1px solid var(--line); background: var(--surface-2); display: block; }
+.media-thumb.is-placeholder { display: grid; place-items: center; color: var(--ink-400); }
+.book-cell { display: flex; gap: 10px; align-items: flex-start; min-width: 0; }
+.book-cell-text { min-width: 0; }
+.book-supports { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 4px; align-items: center; }
+.book-support-link {
+  display: inline-flex; align-items: center; gap: 4px; font-size: 11.5px; color: var(--primary, #0f766e);
+  text-decoration: none; background: var(--primary-softer, #eef8f5); border-radius: 999px; padding: 2px 8px; max-width: 100%;
+}
+.book-support-link:hover { text-decoration: underline; }
+
+.media-support-list { margin: 0 0 16px; }
+.media-support-list ul { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.media-support-list li { display: flex; align-items: center; gap: 8px; min-width: 0; flex-wrap: wrap; }
+.media-support-list li .media-support-name { min-width: 0; overflow-wrap: anywhere; }
+.media-support-heading { font-size: 14px; margin: 0 0 8px; }
+
+.learning-cover { width: 100%; max-height: 240px; aspect-ratio: 16 / 9; object-fit: cover; border-radius: 12px; display: block; }
+
+@media (max-width: 720px) {
+  .media-support-row { grid-template-columns: auto minmax(0, 1fr) auto; }
+  .media-support-row > .tiny { display: none; }
+  .media-cover-preview { width: 120px; height: 80px; }
+  .book-cell .media-thumb { width: 30px; height: 42px; }
+}

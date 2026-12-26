@@ -6,6 +6,7 @@ import { translate, useLanguage } from '../lib/language';
 import type { Course, CourseLesson } from '../lib/types';
 import { Badge, Button, Card, EmptyState, PageHeader, TableSkeleton } from '../components/ui';
 import { LearningTutor } from '../components/learning-tutor';
+import { SupportLinks } from '../components/media-fields';
 import { StaticText } from '../components/static-text';
 
 
@@ -47,7 +48,9 @@ export function Learning() {
       {detail.isError && <Card className="card-pad"><EmptyState icon={AlertTriangle} title={copy.error} action={<Button onClick={() => detail.refetch()}>{copy.retry}</Button>} /></Card>}
       {current && <Card className="card-pad learning-detail">
         <div className="row gap-8 wrap"><Badge tone="info">{translate(language, current.course.subject)}</Badge><Badge>{translate(language, current.course.level)}</Badge></div>
+        {current.course.coverUrl && <img className="learning-cover" src={current.course.coverUrl} alt="" loading="lazy" />}
         <h2>{current.course.title}</h2>
+        <SupportLinks supports={current.course.supports} heading="Supports du cours" />
         {current.course.teacherName && <p className="small muted">{copy.by} {current.course.teacherName}</p>}
         {current.course.description && <p className="learning-description">{current.course.description}</p>}
         <h3>{current.totals.lessons} {copy.lessons}</h3>
@@ -77,6 +80,7 @@ export function Learning() {
       {courses.isError && <Card className="card-pad"><EmptyState icon={AlertTriangle} title={copy.error} action={<Button onClick={() => courses.refetch()}>{copy.retry}</Button>} /></Card>}
       {!courses.isLoading && !courses.isError && items.length === 0 && <Card className="card-pad"><EmptyState icon={BookOpen} title={copy.empty} description={copy.emptyHint} /></Card>}
       <div className="learning-grid">{items.map((course) => <Card key={course.id} className="learning-course">
+        {course.coverUrl && <img className="learning-cover" src={course.coverUrl} alt="" loading="lazy" />}
         <div className="row gap-8 wrap"><Badge tone="info">{translate(language, course.subject)}</Badge><Badge>{translate(language, course.level)}</Badge></div>
         <h2>{course.title}</h2>
         {course.description && <p className="small muted">{course.description}</p>}

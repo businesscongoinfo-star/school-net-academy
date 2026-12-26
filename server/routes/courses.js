@@ -7,6 +7,9 @@ import { schoolLocalDate } from '../attendanceAutomation.js';
 import { parseBody, asyncHandler, notFound, forbidden, badRequest, conflict, schoolScope, schoolIdOf } from '../helpers.js';
 import { recordAudit } from '../audit.js';
 import { notifyCoursePublished, notifyClassParents } from '../notify.js';
+import { attachMedia, mediaOf, mediaRow, parseMediaUpload, removeMedia, saveMedia, sendMedia } from '../schoolMedia.js';
+
+const COURSE_MEDIA_BASE = '/api/courses';
 
 const router = Router();
 
@@ -93,6 +96,7 @@ router.get('/', asyncHandler(async (req, res) => {
   })).filter((course) => !eligibleLevels
     || eligibleLevels.has(String(course.level ?? '').trim().toLocaleLowerCase()));
 
+  attachMedia(items, { ownerKind: 'course', schoolId: schoolIdOf(req.user), basePath: COURSE_MEDIA_BASE });
   res.json({
     items,
     canManage: canEdit(req.user),
@@ -195,6 +199,7 @@ router.delete('/:id', asyncHandler(async (req, res) => {
     throw notFound('Cours introuvable.');
   }
   run('DELETE FROM courses WHERE id = ?', req.params.id);
+  run("DELETE FROM school_media WHERE school_id = ? AND owner_kind = 'course' AND owner_id = ?", schoolIdOf(req.user), req.params.id);
   res.json({ ok: true });
 }));
 
@@ -317,6 +322,7 @@ router.get('/:id', asyncHandler(async (req, res) => {
       color: course.color,
       createdAt: course.created_at,
       updatedAt: course.updated_at,
+      ...mediaOf({ ownerKind: 'course', ownerId: course.id, schoolId: course.school_id, basePath: COURSE_MEDIA_BASE }),
     },
     lessons,
     canManage: canEdit(req.user),
@@ -326,6 +332,45 @@ router.get('/:id', asyncHandler(async (req, res) => {
       publies: lessons.filter((lesson) => lesson.status === 'publie').length,
     },
   });
+}));
+
+// Couverture et supports d'un cours en ligne.
+function courseInSchool(req) {
+  const school = schoolScope(req.user, 'c');
+  const course = get(`SELECT c.id, c.school_id FROM courses c WHERE c.id = ? AND ${school.sql}`, req.params.id, ...school.params);
+  if (!course) throw notFound('Cours introuvable.');
+  return course;
+}
+
+router.post('/:id/media', asyncHandler(async (req, res) => {
+  if (!canEdit(req.user)) throw forbidden();
+  const course = courseInSchool(req);
+  const upload = parseMediaUpload(req.body);
+  saveMedia({ ownerKind: 'course', ownerId: course.id, schoolId: course.school_id, userId: req.user.id, upload });
+  res.status(201).json(mediaOf({ ownerKind: 'course', ownerId: course.id, schoolId: course.school_id, basePath: COURSE_MEDIA_BASE }));
+}));
+
+router.delete('/:id/media/:mediaId', asyncHandler(async (req, res) => {
+  if (!canEdit(req.user)) throw forbidden();
+  const course = courseInSchool(req);
+  removeMedia({ ownerKind: 'course', ownerId: course.id, schoolId: course.school_id, mediaId: req.params.mediaId });
+  res.json(mediaOf({ ownerKind: 'course', ownerId: course.id, schoolId: course.school_id, basePath: COURSE_MEDIA_BASE }));
+}));
+
+// Lecture : mêmes règles que le détail du cours (parents : cours publiés du niveau de leurs enfants).
+router.get('/:id/media/:mediaId', asyncHandler(async (req, res) => {
+  const school = schoolScope(req.user, 'c');
+  const reader = readerScope(req.user, 'c');
+  const course = get(`SELECT c.id, c.level, c.school_id FROM courses c WHERE c.id = ? AND ${school.sql} AND ${reader.sql}`,
+    req.params.id, ...school.params, ...reader.params);
+  if (!course) throw notFound('Cours introuvable.');
+  if (req.user.role === 'parent') {
+    const eligibleLevels = parentCourseLevels(req.user, schoolIdOf(req.user));
+    if (!eligibleLevels?.has(String(course.level ?? '').trim().toLocaleLowerCase())) throw notFound('Cours introuvable.');
+  }
+  const row = mediaRow({ ownerKind: 'course', ownerId: course.id, schoolId: course.school_id, mediaId: req.params.mediaId });
+  if (!row) throw notFound('Fichier introuvable.');
+  sendMedia(res, row);
 }));
 
 router.post('/:id/lessons', asyncHandler(async (req, res) => {
