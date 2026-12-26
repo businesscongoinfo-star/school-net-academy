@@ -53,6 +53,13 @@ try {
   run(`INSERT INTO students (id, matricule, first_name, last_name, gender, class_id, status, student_type, created_at, updated_at, school_id)
        VALUES ('exam-s4', 'BAC-A-003', 'Dorcas', 'Test', 'F', 'exam-cl-a2', 'actif', 'eleve', ?, ?, 'exam-a')`, ts, ts);
 
+  run(`INSERT INTO tenants (id, name, kind, institution_type, country, country_code, currency, status, plan, seats, created_at, updated_at)
+       VALUES ('exam-c', 'École exam-c', 'ecole', 'ecole', 'Côte d’Ivoire', 'CI', 'XOF', 'actif', 'pro', 100, ?, ?)`, ts, ts);
+  run(`INSERT INTO students (id, matricule, first_name, last_name, gender, class_id, status, student_type, created_at, updated_at, school_id)
+       VALUES ('exam-s5', 'BAC-C-001', 'Esther', 'Test', 'F', NULL, 'actif', 'eleve', ?, ?, 'exam-c')`, ts, ts);
+  run(`INSERT INTO students (id, matricule, first_name, last_name, gender, class_id, status, student_type, created_at, updated_at, school_id)
+       VALUES ('exam-s6', 'BAC-A-004', 'Emile', 'Test', 'M', 'exam-cl-a', 'actif', 'eleve', ?, ?, 'exam-a')`, ts, ts);
+
   const app = express();
   app.use(express.json());
   app.use((req, res, next) => {
@@ -141,6 +148,55 @@ try {
     assert.equal(list.json.candidates.filter((row) => row.matricule === 'BAC-A-003').length, 1);
   });
 
+  await checkAsync('the country pool lists levels and the students of the chosen level, across the country’s schools', async () => {
+    const denied = await call('GET', `/api/national-exams/sessions/${sessionId}/pool`, 'adminA');
+    assert.equal(denied.status, 403);
+    const pool = await call('GET', `/api/national-exams/sessions/${sessionId}/pool?level=Terminale`, 'manager');
+    assert.equal(pool.status, 200, JSON.stringify(pool.json));
+    assert.equal(pool.json.suggestedLevel, 'Terminale');
+    assert.ok(pool.json.levels.some((entry) => entry.level === 'Terminale'));
+    assert.ok(pool.json.schools.some((school) => school.id === 'exam-a'));
+    const names = pool.json.students.map((student) => student.matricule);
+    assert.ok(names.includes('BAC-A-001'));
+    assert.ok(!names.includes('BAC-C-001'), 'a student of another country is not in the pool');
+    const awa = pool.json.students.find((student) => student.matricule === 'BAC-A-001');
+    assert.equal(awa.candidateCode, codeA1);
+    const other = await call('GET', `/api/national-exams/sessions/${sessionId}/pool?level=CM2`, 'manager');
+    assert.equal(other.json.students.length, 0);
+  });
+
+  await checkAsync('matricule search shows the student and whether the country matches the exam', async () => {
+    const denied = await call('GET', '/api/national-exams/students/lookup?matricule=BAC-A-001', 'adminA');
+    assert.equal(denied.status, 403);
+    const found = await call('GET', `/api/national-exams/students/lookup?matricule=BAC-A-001&sessionId=${sessionId}`, 'manager');
+    assert.equal(found.status, 200, JSON.stringify(found.json));
+    assert.equal(found.json.student.name, 'Awa Test');
+    assert.equal(found.json.student.schoolName, 'École exam-a');
+    assert.equal(found.json.countryMatches, true);
+    assert.equal(found.json.candidateCode, codeA1);
+    const foreign = await call('GET', `/api/national-exams/students/lookup?matricule=BAC-C-001&sessionId=${sessionId}`, 'manager');
+    assert.equal(foreign.json.countryMatches, false);
+    const unknown = await call('GET', '/api/national-exams/students/lookup?matricule=NOPE-000', 'manager');
+    assert.equal(unknown.status, 404);
+  });
+
+  await checkAsync('import of a matricule list registers the known students and reports the others', async () => {
+    const denied = await call('POST', `/api/national-exams/sessions/${sessionId}/candidates/import`, 'adminA', { matricules: ['BAC-A-004'] });
+    assert.equal(denied.status, 403);
+    const result = await call('POST', `/api/national-exams/sessions/${sessionId}/candidates/import`, 'manager', {
+      matricules: ['BAC-A-004', 'BAC-C-001', 'NOPE-000', 'BAC-A-004', 'BAC-A-003'],
+    });
+    assert.equal(result.status, 201, JSON.stringify(result.json));
+    assert.equal(result.json.created.length, 1);
+    assert.equal(result.json.created[0].matricule, 'BAC-A-004');
+    assert.match(result.json.created[0].candidateCode, /^EXCG27-\d{6}$/);
+    const reasons = Object.fromEntries(result.json.skipped.map((entry) => [entry.matricule, entry.reason]));
+    assert.equal(reasons['BAC-C-001'], 'Établissement d’un autre pays que l’examen.');
+    assert.equal(reasons['NOPE-000'], 'Élève introuvable.');
+    assert.equal(reasons['BAC-A-003'], 'Déjà inscrit à cette session.');
+    assert.equal(result.json.skipped.length, 3);
+  });
+
   let codeA2;
   await checkAsync('results are entered by code, rejected for unknown codes, and decided against the passing average', async () => {
     const add = await call('POST', `/api/national-exams/sessions/${sessionId}/candidates`, 'adminA', { matricule: 'BAC-A-002' });
@@ -189,7 +245,7 @@ try {
     assert.equal(locked.status, 409);
     const list = await call('GET', `/api/national-exams/sessions/${sessionId}/candidates`, 'adminA');
     assert.equal(list.status, 200);
-    assert.equal(list.json.candidates.length, 3); // BAC-A-001, BAC-A-002 et BAC-A-003 (inscription groupée)
+    assert.equal(list.json.candidates.length, 4); // BAC-A-001, BAC-A-002, BAC-A-003 (groupée) et BAC-A-004 (import)
     assert.ok(list.json.candidates.every((row) => row.schoolId === 'exam-a'), 'pas de candidat d’un autre établissement');
     assert.equal(list.json.candidates.find((row) => row.candidateCode === codeA1).average, 13.5);
     const otherSchool = await call('DELETE', `/api/national-exams/sessions/${sessionId}/candidates/${list.json.candidates[0].id}`, 'adminB');

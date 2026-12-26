@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useMemo, useState, type FormEvent } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ApiError, del, get, patch, post, put } from '../../lib/api';
 import { Button, Field, Input, Select } from '../../components/ui';
@@ -50,6 +50,37 @@ type SchoolLevels = {
   levels: { level: string; students: SchoolStudent[] }[];
 };
 
+type PoolOverview = {
+  session: Session;
+  suggestedLevel: string | null;
+  levels: { level: string; count: number }[];
+  schools: { id: string; name: string }[];
+};
+
+type PoolStudent = {
+  id: string;
+  matricule: string;
+  name: string;
+  className: string | null;
+  schoolId: string;
+  schoolName: string | null;
+  candidateCode: string | null;
+};
+
+type LookupResult = {
+  student: { id: string; matricule: string; name: string; status: string; schoolName: string; countryCode: string; className: string | null; level: string };
+  candidateCode: string | null;
+  countryMatches: boolean | null;
+};
+
+type ImportResult = { created: { matricule?: string; studentName: string; candidateCode: string }[]; skipped: { matricule?: string; studentId?: string; reason: string }[] };
+
+/** Découpe une liste collée ou un fichier : retours à la ligne, virgules, points-virgules ou tabulations. */
+function parseMatricules(text: string): string[] {
+  const values = text.split(/[\n\r,;\t]+/).map((value) => value.trim()).filter(Boolean);
+  return [...new Set(values.filter((value) => value.toLowerCase() !== 'matricule'))];
+}
+
 /**
  * Examens nationaux : sessions par pays, disponibilité sur la page publique,
  * choix d'un établissement puis de ses élèves par niveau, inscription (groupée
@@ -69,6 +100,11 @@ export function NationalExamsPanel({ canWrite, canGrade = canWrite }: { canWrite
   const [schoolId, setSchoolId] = useState('');
   const [checked, setChecked] = useState<Record<string, boolean>>({});
   const [filter, setFilter] = useState('');
+  const [poolLevel, setPoolLevel] = useState('');
+  const [lookupInput, setLookupInput] = useState('');
+  const [lookupTerm, setLookupTerm] = useState('');
+  const [importText, setImportText] = useState('');
+  const [importResult, setImportResult] = useState<ImportResult | null>(null);
 
   const sessions = useQuery({
     queryKey: ['national-exams', 'sessions'],
@@ -88,6 +124,24 @@ export function NationalExamsPanel({ canWrite, canGrade = canWrite }: { canWrite
     queryKey: ['national-exams', 'levels', schoolId, selected],
     queryFn: () => get<SchoolLevels>(`/national-exams/schools/${encodeURIComponent(schoolId)}/levels?sessionId=${encodeURIComponent(selected)}`),
     enabled: canWrite && Boolean(schoolId) && Boolean(selected),
+  });
+
+  const poolOverview = useQuery({
+    queryKey: ['national-exams', 'pool', selected],
+    queryFn: () => get<PoolOverview>(`/national-exams/sessions/${selected}/pool`),
+    enabled: canWrite && Boolean(selected),
+  });
+  const activeLevel = poolLevel || poolOverview.data?.suggestedLevel || poolOverview.data?.levels[0]?.level || '';
+  const poolStudents = useQuery({
+    queryKey: ['national-exams', 'pool-students', selected, activeLevel],
+    queryFn: () => get<PoolOverview & { students: PoolStudent[] }>(`/national-exams/sessions/${selected}/pool?level=${encodeURIComponent(activeLevel)}`),
+    enabled: canWrite && Boolean(selected) && Boolean(activeLevel),
+  });
+  const lookup = useQuery({
+    queryKey: ['national-exams', 'lookup', selected, lookupTerm],
+    queryFn: () => get<LookupResult>(`/national-exams/students/lookup?matricule=${encodeURIComponent(lookupTerm)}&sessionId=${encodeURIComponent(selected)}`),
+    enabled: canWrite && Boolean(selected) && lookupTerm.length >= 2,
+    retry: false,
   });
 
   const refresh = () => queryClient.invalidateQueries({ queryKey: ['national-exams'] });
@@ -179,6 +233,43 @@ export function NationalExamsPanel({ canWrite, canGrade = canWrite }: { canWrite
     setMatricule('');
     setNotice(__snaT('Candidat inscrit. Son code candidat est attribué.'));
   });
+
+  const registerIds = (ids: string[]) => act.mutate(async () => {
+    if (!selected || !ids.length) return;
+    const result = await post<{ created: unknown[]; skipped: unknown[] }>(
+      `/national-exams/sessions/${selected}/candidates/bulk`,
+      { studentIds: ids },
+    );
+    setChecked((current) => {
+      const next = { ...current };
+      for (const id of ids) delete next[id];
+      return next;
+    });
+    setNotice(__snaT('{count} élève(s) inscrit(s). {skipped} ignoré(s), déjà inscrit(s) ou hors établissement.')
+      .replace('{count}', String(result.created.length))
+      .replace('{skipped}', String(result.skipped.length)));
+  });
+
+  const importList = () => act.mutate(async () => {
+    if (!selected) return;
+    const matricules = parseMatricules(importText);
+    const result = await post<ImportResult>(`/national-exams/sessions/${selected}/candidates/import`, { matricules });
+    setImportResult(result);
+    setImportText('');
+    setNotice(__snaT('{count} élève(s) inscrit(s). {skipped} signalé(s).')
+      .replace('{count}', String(result.created.length))
+      .replace('{skipped}', String(result.skipped.length)));
+  });
+
+  const readImportFile = async (file: File | undefined) => {
+    if (!file) return;
+    setImportText(await file.text());
+  };
+
+  const searchMatricule = (event: FormEvent) => {
+    event.preventDefault();
+    setLookupTerm(lookupInput.trim());
+  };
 
   const removeCandidate = (candidateId: string) => act.mutate(async () => {
     await del(`/national-exams/sessions/${selected}/candidates/${candidateId}`);
@@ -300,6 +391,184 @@ export function NationalExamsPanel({ canWrite, canGrade = canWrite }: { canWrite
               </div>
             )}
           </div>
+
+          {canWrite && (
+            <div className="ne-block">
+              <h3>{__snaT('Niveaux du pays')}</h3>
+              <p className="small muted">
+                {__snaT('Tous les élèves actifs des établissements du pays de l’examen, par niveau. Le niveau recommandé suit l’examen (BEPC, Bac, CEPE).')}
+              </p>
+              {poolOverview.isLoading && <p className="muted">{__snaT('Chargement des niveaux…')}</p>}
+              {poolOverview.data && (
+                <>
+                  <div className="ne-chips" role="group" aria-label={__snaT('Niveaux du pays')}>
+                    {poolOverview.data.levels.map((entry) => (
+                      <button
+                        key={entry.level}
+                        type="button"
+                        className={`ne-chip${entry.level === activeLevel ? ' is-active' : ''}`}
+                        aria-pressed={entry.level === activeLevel}
+                        onClick={() => { setPoolLevel(entry.level); setChecked({}); }}
+                      >
+                        {entry.level} <span className="ne-chip-count">{entry.count}</span>
+                        {entry.level === poolOverview.data?.suggestedLevel && <span className="ne-chip-tag">{__snaT('recommandé')}</span>}
+                      </button>
+                    ))}
+                    {!poolOverview.data.levels.length && <p className="muted">{__snaT('Aucun élève actif dans les établissements de ce pays.')}</p>}
+                  </div>
+
+                  {activeLevel && poolStudents.data && (
+                    <>
+                      <p className="small muted">
+                        {activeLevel} · {poolStudents.data.students.length} {__snaT('élève(s) actif(s)')} · {poolStudents.data.schools.length} {__snaT('établissement(s)')}
+                      </p>
+                      <div className="ne-toolbar">
+                        <Button
+                          size="sm"
+                          disabled={act.isPending || session.status !== 'inscriptions'}
+                          onClick={() => {
+                            const eligible = poolStudents.data!.students.filter((student) => !student.candidateCode);
+                            const allChecked = eligible.length > 0 && eligible.every((student) => checked[student.id]);
+                            setChecked((current) => {
+                              const next = { ...current };
+                              for (const student of eligible) next[student.id] = !allChecked;
+                              return next;
+                            });
+                          }}
+                        >
+                          {__snaT('Tout sélectionner')}
+                        </Button>
+                        <Button size="sm" disabled={act.isPending} onClick={() => setChecked({})}>{__snaT('Tout désélectionner')}</Button>
+                      </div>
+                      <ul className="ne-students ne-pool-list">
+                        {poolStudents.data.students.map((student) => {
+                          const registered = Boolean(student.candidateCode);
+                          return (
+                            <li key={student.id}>
+                              <label className={`ne-student${registered ? ' is-registered' : ''}`}>
+                                <input
+                                  type="checkbox"
+                                  disabled={registered || act.isPending || session.status !== 'inscriptions'}
+                                  checked={registered || Boolean(checked[student.id])}
+                                  onChange={() => toggleStudent(student.id)}
+                                />
+                                <span className="ne-student-name">
+                                  {student.name}
+                                  <span className="muted small">{student.matricule}{student.className ? ` · ${student.className}` : ''} · {student.schoolName ?? '—'}</span>
+                                </span>
+                                {registered && <code className="ne-code">{student.candidateCode}</code>}
+                              </label>
+                            </li>
+                          );
+                        })}
+                        {!poolStudents.data.students.length && <li className="muted ne-empty">{__snaT('Aucun élève de ce niveau.')}</li>}
+                      </ul>
+                      {poolStudents.data.students.length > 0 && session.status === 'inscriptions' && (
+                        <div className="ne-register-bar">
+                          <span className="muted">{selectedIds.length} {__snaT('élève(s) sélectionné(s)')}</span>
+                          <Button variant="primary" loading={act.isPending} disabled={!selectedIds.length} onClick={() => registerIds(selectedIds)}>
+                            {__snaT('Inscrire la sélection')}
+                          </Button>
+                        </div>
+                      )}
+                    </>
+                  )}
+                </>
+              )}
+            </div>
+          )}
+
+          {canWrite && (
+            <div className="ne-block">
+              <h3>{__snaT('Rechercher un élève par matricule')}</h3>
+              <form className="grid-form" onSubmit={searchMatricule} role="search">
+                <Field label={__snaT('Matricule de l’élève')} htmlFor="ne-lookup">
+                  <Input id="ne-lookup" value={lookupInput} onChange={(event) => setLookupInput(event.target.value)} placeholder="SNA-2026-001" />
+                </Field>
+                <Button type="submit" disabled={lookupInput.trim().length < 2 || lookup.isFetching}>{__snaT('Rechercher')}</Button>
+              </form>
+              {lookup.isError && <p className="alert alert-error" role="alert">{lookup.error instanceof ApiError ? lookup.error.message : __snaT('Recherche impossible.')}</p>}
+              {lookup.data && (
+                <div className="ne-card">
+                  <div className="ne-card-head">
+                    <strong>{lookup.data.student.name}</strong>
+                    <code>{lookup.data.student.matricule}</code>
+                  </div>
+                  <p className="small muted">
+                    {lookup.data.student.schoolName} · {lookup.data.student.className ?? '—'} · {lookup.data.student.level} · {lookup.data.student.status}
+                  </p>
+                  {lookup.data.countryMatches === false && (
+                    <p className="alert alert-error" role="alert">{__snaT('Cet élève n’est pas dans le pays de l’examen.')}</p>
+                  )}
+                  {lookup.data.candidateCode ? (
+                    <span className="badge badge-success">{__snaT('Déjà inscrit')} · <code>{lookup.data.candidateCode}</code></span>
+                  ) : (
+                    <Button
+                      variant="primary"
+                      loading={act.isPending}
+                      disabled={session.status !== 'inscriptions' || lookup.data.student.status !== 'actif' || lookup.data.countryMatches === false}
+                      onClick={() => registerIds([lookup.data!.student.id])}
+                    >
+                      {__snaT('Inscrire cet élève')}
+                    </Button>
+                  )}
+                </div>
+              )}
+            </div>
+          )}
+
+          {canWrite && (
+            <div className="ne-block">
+              <h3>{__snaT('Importer une liste de matricules')}</h3>
+              <p className="small muted">
+                {__snaT('Collez les matricules (un par ligne ou séparés par des virgules) ou importez un fichier CSV ou TXT. Les élèves reconnus sont inscrits ; les autres sont signalés.')}
+              </p>
+              <textarea
+                className="input ne-textarea"
+                rows={5}
+                aria-label={__snaT('Liste de matricules')}
+                value={importText}
+                disabled={session.status !== 'inscriptions'}
+                onChange={(event) => setImportText(event.target.value)}
+              />
+              <div className="ne-toolbar">
+                <label className="btn btn-secondary ne-file">
+                  {__snaT('Choisir un fichier')}
+                  <input type="file" accept=".csv,.txt,text/csv,text/plain" hidden disabled={session.status !== 'inscriptions'} onChange={(event) => readImportFile(event.target.files?.[0])} />
+                </label>
+                <Button
+                  variant="primary"
+                  loading={act.isPending}
+                  disabled={session.status !== 'inscriptions' || parseMatricules(importText).length === 0}
+                  onClick={importList}
+                >
+                  {__snaT('Importer la liste')} ({parseMatricules(importText).length})
+                </Button>
+              </div>
+              {importResult && (
+                <div className="ne-card">
+                  <p className="small">
+                    <strong>{importResult.created.length}</strong> {__snaT('élève(s) inscrit(s).')} <strong>{importResult.skipped.length}</strong> {__snaT('signalé(s).')}
+                  </p>
+                  {importResult.skipped.length > 0 && (
+                    <div className="table-wrap">
+                      <table className="table ne-table">
+                        <thead><tr><th>{__snaT('Matricule')}</th><th>{__snaT('Motif')}</th></tr></thead>
+                        <tbody>
+                          {importResult.skipped.map((entry, index) => (
+                            <tr key={`${entry.matricule ?? entry.studentId}-${index}`}>
+                              <td data-label={__snaT('Matricule')}>{entry.matricule ?? entry.studentId}</td>
+                              <td data-label={__snaT('Motif')}>{entry.reason}</td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
+          )}
 
           {canWrite && (
             <div className="ne-block">

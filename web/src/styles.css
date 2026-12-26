@@ -7347,7 +7347,29 @@ kbd {
   .ne-table td { display: grid; grid-template-columns: minmax(96px, 36%) minmax(0, 1fr); gap: 10px; align-items: center; padding: 0; border: 0; min-width: 0; overflow-wrap: anywhere; }
   .ne-table td::before { content: attr(data-label); color: #6b7c8a; font-size: 12px; font-weight: 600; }
   .ne-table td.ne-actions { grid-template-columns: minmax(0, 1fr); }
+  .ne-table td.ne-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+  .ne-table td.ne-actions .btn { max-width: 100%; white-space: normal; text-align: center; }
   .ne-table td.ne-actions::before { display: none; }
   .ne-table td .input { width: 100%; }
   .ne-table td[colspan] { display: block; }
+}
+
+/* Examens nationaux : niveaux du pays, recherche par matricule et import de liste. */
+.ne-chips { display: flex; flex-wrap: wrap; gap: 8px; }
+.ne-chip {
+  display: inline-flex; flex-wrap: wrap; align-items: center; gap: 6px; min-height: 40px; padding: 8px 14px;
+  border: 1px solid var(--line, #d7e0e6); border-radius: 999px; background: #fff; color: #173040; font: inherit; font-weight: 600; cursor: pointer;
+}
+.ne-chip.is-active { border-color: #15746d; background: #e7f5f2; color: #0f5f59; }
+.ne-chip-count { color: #6b7c8a; font-weight: 500; }
+.ne-chip-tag { padding: 1px 8px; border-radius: 999px; background: #fff4df; color: #8a5a00; font-size: 12px; font-weight: 600; }
+.ne-empty { padding: 12px 14px; }
+.ne-card { display: grid; gap: 8px; padding: 14px; border: 1px solid var(--line, #e5e7eb); border-radius: 12px; background: #fff; min-width: 0; }
+.ne-card-head { display: flex; flex-wrap: wrap; gap: 8px; align-items: baseline; justify-content: space-between; min-width: 0; overflow-wrap: anywhere; }
+.ne-textarea { width: 100%; min-height: 120px; resize: vertical; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 13px; }
+.ne-file { cursor: pointer; }
+@media (max-width: 720px) {
+  .ne-chip { min-height: 44px; }
+  .ne-textarea { min-height: 150px; }
+  .ne-toolbar .ne-file, .ne-toolbar .btn { width: 100%; justify-content: center; }
 }
