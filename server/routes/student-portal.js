@@ -22,7 +22,11 @@ const DOCUMENT_MIME = new Set(['application/pdf', 'image/jpeg', 'image/png', 'im
 router.use((req, res, next) => {
   res.set('Cache-Control', 'no-store');
   res.set('X-Content-Type-Options', 'nosniff');
-  if (!studentPortalEnabled()) return res.status(404).json({ error: 'Indisponible.' });
+  if (!studentPortalEnabled()) {
+    // Le statut reste lisible (enabled: false) : l'écran Élèves l'interroge sans condition.
+    if (req.method === 'GET' && req.path === '/status') return requireAuth(req, res, () => res.json({ enabled: false }));
+    return res.status(404).json({ error: 'Indisponible.' });
+  }
   next();
 });
 

@@ -14,12 +14,8 @@ const studentContact = { id: 's1', studentEmail: 'private@example.test', student
 assert.equal(redactStudent({ role: 'admin' }, studentContact).studentEmail, 'private@example.test');
 for (const role of ['parent', 'teacher', 'staff', 'student', 'unexpected']) {
   const redacted = redactStudent({ role }, studentContact);
-  if (role === 'teacher') {
-    assert.equal(redacted.studentEmail, null);
-    assert.equal(redacted.student_email, null);
-  } else {
-    assert.equal('studentEmail' in redacted, false, `${role} ne doit pas recevoir le champ camelCase`);
-    assert.equal('student_email' in redacted, false, `${role} ne doit pas recevoir le champ snake_case`);
-  }
+  // Hors direction, le champ e-mail de l'élève est retiré de la réponse (pas seulement vidé).
+  assert.equal('studentEmail' in redacted, false, `${role} ne doit pas recevoir le champ camelCase`);
+  assert.equal('student_email' in redacted, false, `${role} ne doit pas recevoir le champ snake_case`);
 }
 console.log('✓ Rôles inconnus refusés ; e-mail étudiant visible uniquement à la direction.');

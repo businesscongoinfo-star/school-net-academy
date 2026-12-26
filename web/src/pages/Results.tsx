@@ -23,6 +23,7 @@ import JsBarcode from 'jsbarcode';
 import { useToast } from '../components/toast';
 import { useIsolatedPrint } from '../lib/print';
 import { StaticText } from '../components/static-text';
+import { BulletinSignaturePanel, BulletinSignedMarks, useBulletinSignatures } from '../components/bulletin-signatures';
 import { useLocation } from 'react-router-dom';
 
 
@@ -288,6 +289,8 @@ export function Results() {
     queryFn: () => get<Report>(`/grades/report/${bulletin?.studentId}${qs({ term: activeTerm, academicYear: activeAcademicYear })}`),
     enabled: Boolean(bulletin?.studentId),
   });
+
+  const bulletinSignatures = useBulletinSignatures(bulletin?.studentId, activeTerm, activeAcademicYear);
 
   const promotions = useQuery({
     queryKey: ['promotions', activePromotionYear],
@@ -1547,6 +1550,7 @@ export function Results() {
                 </div>
               ))}
             </div>
+            <BulletinSignedMarks signatures={bulletinSignatures.data?.signatures ?? []} />
             <div className="bulletin-foot">
               {report.data.school.name}
               {report.data.school.phone ? ` · ${report.data.school.phone}` : ''}
@@ -1557,6 +1561,16 @@ export function Results() {
           </div>
           );
         })()}
+        {bulletin && report.data && (
+          <div className="no-print">
+            <BulletinSignaturePanel
+              studentId={bulletin.studentId}
+              studentName={bulletin.studentName}
+              term={activeTerm}
+              academicYear={activeAcademicYear}
+            />
+          </div>
+        )}
       </Modal>
 
       <ConfirmDialog

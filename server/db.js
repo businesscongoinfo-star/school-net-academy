@@ -920,6 +920,32 @@ CREATE TABLE IF NOT EXISTS school_media (
 );
 CREATE INDEX IF NOT EXISTS idx_school_media_owner ON school_media(school_id, owner_kind, owner_id, role);
 
+-- Signature en ligne des bulletins : professeur titulaire, puis parent « pris connaissance ».
+-- Signature simple (nom saisi, case cochée, dessin manuscrit). Une signature annulée reste en
+-- base (revoked_at) pour la traçabilité ; une seule signature active par rôle et par bulletin.
+CREATE TABLE IF NOT EXISTS report_signatures (
+  id TEXT PRIMARY KEY,
+  school_id TEXT NOT NULL,
+  student_id TEXT NOT NULL REFERENCES students(id) ON DELETE CASCADE,
+  term TEXT NOT NULL,
+  academic_year TEXT NOT NULL,
+  role TEXT NOT NULL CHECK (role IN ('enseignant','parent')),
+  signer_user_id TEXT,
+  signer_name TEXT NOT NULL,
+  signer_label TEXT NOT NULL,
+  typed_name TEXT NOT NULL,
+  drawn_image TEXT NOT NULL,
+  method TEXT NOT NULL DEFAULT 'simple_dessin',
+  ip TEXT,
+  user_agent TEXT,
+  signed_at TEXT NOT NULL,
+  revoked_at TEXT,
+  revoked_by TEXT,
+  revoke_reason TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_report_signatures_bulletin ON report_signatures(school_id, student_id, term, academic_year);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_report_signatures_active ON report_signatures(student_id, term, academic_year, role) WHERE revoked_at IS NULL;
+
 CREATE TABLE IF NOT EXISTS loans (
   id TEXT PRIMARY KEY,
   book_id TEXT NOT NULL REFERENCES books(id) ON DELETE CASCADE,
@@ -2503,7 +2529,7 @@ export const SCHOOL_TABLES = [
   'admissions', 'payments', 'courses',
   'announcements', 'grades', 'faculties', 'programs', 'course_units',
   'schedules', 'books', 'loans', 'attendance', 'attendance_auto_markers',
-  'school_media',
+  'school_media', 'report_signatures',
   'teacher_attendance', 'personnel_leave_requests', 'school_calendar_events', 'student_access_overrides',
   'canteen_menus', 'canteen_subscriptions', 'canteen_servings',
   'payroll_profiles', 'payroll_runs', 'payroll_items',

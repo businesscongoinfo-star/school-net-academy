@@ -41,6 +41,7 @@ import paymentRoutes from './routes/payments.js';
 import courseRoutes from './routes/courses.js';
 import announcementRoutes from './routes/announcements.js';
 import gradeRoutes from './routes/grades.js';
+import reportSignatureRoutes from './routes/report-signatures.js';
 import subjectRoutes from './routes/subjects.js';
 import residenceRoutes from './routes/residences.js';
 import metaRoutes from './routes/meta.js';
@@ -862,6 +863,7 @@ app.use('/api/finance', requireAuth, schoolGate, tenantGate, moduleGate('paiemen
 app.use('/api/courses', requireAuth, schoolGate, tenantGate, moduleGate('cours_en_ligne'), courseRoutes);
 app.use('/api/announcements', requireAuth, schoolGate, tenantGate, moduleGate('communication'), announcementRoutes);
 app.use('/api/grades', requireAuth, schoolGate, tenantGate, moduleGate('notes'), gradeRoutes);
+app.use('/api/report-signatures', requireAuth, schoolGate, tenantGate, moduleGate('notes'), reportSignatureRoutes);
 app.use('/api/subjects', requireAuth, schoolGate, tenantGate, moduleGate('notes'), subjectRoutes);
 app.use('/api/residences', requireAuth, schoolGate, tenantGate, moduleGate('residences'), residenceRoutes);
 app.use('/api/meta', requireAuth, schoolGate, tenantGate, metaRoutes);

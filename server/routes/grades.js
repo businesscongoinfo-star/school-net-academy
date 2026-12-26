@@ -5,6 +5,7 @@ import {
   parseBody, asyncHandler, notFound, forbidden, parentScope, termNow, badRequest, schoolScope, schoolIdOf,
 } from '../helpers.js';
 import { reportProfileFor, toScale, mentionFor, decisionFor } from '../reportProfiles.js';
+import { assertBulletinOpen } from '../reportSignatures.js';
 import { brandingOf } from '../branding.js';
 import { recordAudit } from '../audit.js';
 import { settingsOf, studentDebt } from '../finance.js';
@@ -903,6 +904,7 @@ router.post('/', asyncHandler(async (req, res) => {
     ? academicYearRange(data.academicYear)?.year
     : academicYearForDate(evaluatedAt);
   if (!academicYear) throw badRequest('Année scolaire ou date d’évaluation invalide.');
+  assertBulletinOpen(schoolIdOf(req.user), data.studentId, data.term, academicYear);
   if (get('SELECT id FROM promotion_closures WHERE school_id = ? AND academic_year = ?', schoolIdOf(req.user), academicYear)) {
     throw badRequest(`L’année scolaire ${academicYear} est clôturée : ses notes ne peuvent plus être modifiées.`);
   }
@@ -951,6 +953,9 @@ router.patch('/:id', asyncHandler(async (req, res) => {
   if (get('SELECT id FROM promotion_closures WHERE school_id = ? AND academic_year = ?', schoolIdOf(req.user), targetAcademicYear)) {
     throw badRequest(`L’année scolaire ${targetAcademicYear} est clôturée : ses notes ne peuvent plus être modifiées.`);
   }
+  // Bulletin signé par le titulaire : ni la note d'origine ni la nouvelle ne peuvent bouger.
+  assertBulletinOpen(schoolIdOf(req.user), existing.student_id, existing.term, existing.academic_year);
+  assertBulletinOpen(schoolIdOf(req.user), data.studentId ?? existing.student_id, data.term ?? existing.term, targetAcademicYear);
   const map = {
     studentId: 'student_id', subject: 'subject', term: 'term', score: 'score', kind: 'kind',
     coefficient: 'coefficient', teacherId: 'teacher_id', comment: 'comment', evaluatedAt: 'evaluated_at',
@@ -1012,6 +1017,7 @@ router.delete('/:id', asyncHandler(async (req, res) => {
   if (removed.academic_year && get('SELECT id FROM promotion_closures WHERE school_id = ? AND academic_year = ?', schoolIdOf(req.user), removed.academic_year)) {
     throw badRequest(`L’année scolaire ${removed.academic_year} est clôturée : ses notes ne peuvent plus être modifiées.`);
   }
+  assertBulletinOpen(schoolIdOf(req.user), removed.student_id, removed.term, removed.academic_year);
   run('DELETE FROM grades WHERE id = ?', req.params.id);
   recordAudit({
     req,

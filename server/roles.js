@@ -345,6 +345,8 @@ const MODULE_PREFIXES = {
   attendance: 'attendance',
   grades: 'grades',
   results: 'grades',
+  // Signature des bulletins : même domaine que les notes qui les composent.
+  'report-signatures': 'grades',
   courses: 'courses',
   learning: 'courses',
   schedules: 'timetable',
@@ -370,6 +372,8 @@ const MODULE_PREFIXES = {
 const ALWAYS_ALLOWED = new Set([
   'auth', 'dashboard', 'activity', 'meta', 'school', 'notifications', 'search', 'ai', 'modules',
   'support', 'public', 'health', 'diagnostics', 'subjects', 'menu', 'integrations',
+  // Calendrier de l'établissement : le routeur limite la lecture à admin, enseignant, parent et personnel.
+  'calendar',
   // Espace ministère : son garde (requireMinistry) contrôle chaque route.
   'ministry',
   // Carte du personnel : chaque route vérifie elle-même le compte (sa carte, ou direction/super-administration).
