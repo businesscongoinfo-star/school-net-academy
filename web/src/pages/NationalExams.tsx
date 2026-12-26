@@ -29,7 +29,7 @@ type Result = Student & {
   decision: 'admis' | 'ajourne';
   mention: string;
 };
-type LookupResponse = { student: Student; published: boolean; result: Result | null };
+type LookupResponse = { student: Student; published: boolean; reason: 'saisie' | 'publication' | null; result: Result | null };
 
 /**
  * Page publique des examens nationaux : choix du pays, puis de l'examen. Seuls
@@ -136,7 +136,9 @@ export function NationalExams() {
             </>
           ) : (
             <p className="muted" role="status">
-              {__snaT('Les résultats de cet examen ne sont pas encore disponibles. Ils seront publiés par l’administration.')}
+              {lookup.data.reason === 'saisie'
+                ? __snaT('Le résultat de cet élève n’est pas encore saisi. Revenez après la publication par l’administration.')
+                : __snaT('Les résultats de cet examen ne sont pas encore disponibles. Ils seront publiés par l’administration.')}
             </p>
           )}
         </section>

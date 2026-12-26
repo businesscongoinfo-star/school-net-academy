@@ -17,7 +17,7 @@ process.env.STUDENT_PORTAL_ENABLED = '0';
 process.env.DB_FILE = path.join(temp, 'school-net.db');
 
 const { migrate, run, get, all, closeDatabase } = await import('../server/db.js');
-const { nationalExamRouter, publicNationalExamRouter } = await import('../server/routes/national-exams.js');
+const { nationalExamRouter, publicNationalExamRouter, applyScheduledPublications } = await import('../server/routes/national-exams.js');
 const { partnerNationalExamRouter } = await import('../server/routes/partner-national-exams.js');
 
 let failures = 0;
@@ -389,6 +389,89 @@ try {
     assert.equal(off.status, 200);
     const gone = await call('POST', '/api/public/national-exams/lookup', null, { sessionId, candidateCode: codeA1, matricule: 'BAC-A-001' });
     assert.equal(gone.status, 404);
+  });
+
+  await checkAsync('publishing from open registrations makes results visible at once; a student without a result is reported as not entered', async () => {
+    const reopen = await call('PATCH', `/api/national-exams/sessions/${sessionId}/status`, 'manager', { status: 'inscriptions' });
+    assert.equal(reopen.status, 200);
+    const list = await call('GET', `/api/national-exams/sessions/${sessionId}/candidates`, 'manager');
+    const noResult = list.json.candidates.find((row) => row.matricule === 'BAC-A-004');
+    assert.ok(noResult, 'BAC-A-004 is registered');
+    const published = await call('PATCH', `/api/national-exams/sessions/${sessionId}/status`, 'manager', { status: 'publiee' });
+    assert.equal(published.status, 200, JSON.stringify(published.json));
+    assert.equal(published.json.session.availability, 'active');
+    const visible = await call('GET', '/api/public/national-exams/sessions?country=CG');
+    assert.equal(visible.json.sessions[0].consultable, true);
+    const shown = await call('POST', '/api/public/national-exams/lookup', null, { sessionId, candidateCode: codeA1, matricule: 'BAC-A-001' });
+    assert.equal(shown.json.published, true);
+    assert.equal(shown.json.result.average, 15);
+    const pending = await call('POST', '/api/public/national-exams/lookup', null, { sessionId, candidateCode: noResult.candidateCode, matricule: 'BAC-A-004' });
+    assert.equal(pending.status, 200);
+    assert.equal(pending.json.published, false);
+    assert.equal(pending.json.reason, 'saisie');
+    const withdrawn = await call('PATCH', `/api/national-exams/sessions/${sessionId}/status`, 'manager', { status: 'fermee' });
+    assert.equal(withdrawn.status, 200);
+    const hidden = await call('POST', '/api/public/national-exams/lookup', null, { sessionId, candidateCode: codeA1, matricule: 'BAC-A-001' });
+    assert.equal(hidden.json.reason, 'publication');
+  });
+
+  await checkAsync('scheduled publication is validated, can be cancelled, and applies once at its time', async () => {
+    const reopen = await call('PATCH', `/api/national-exams/sessions/${sessionId}/availability`, 'manager', { availability: 'active' });
+    assert.equal(reopen.status, 200);
+    const status = await call('PATCH', `/api/national-exams/sessions/${sessionId}/status`, 'manager', { status: 'fermee' });
+    assert.equal(status.status, 200);
+    const soon = new Date(Date.now() + 30_000).toISOString();
+    const tooSoon = await call('PATCH', `/api/national-exams/sessions/${sessionId}/schedule`, 'manager', { publishAt: soon });
+    assert.equal(tooSoon.status, 400);
+    const tooFar = await call('PATCH', `/api/national-exams/sessions/${sessionId}/schedule`, 'manager', { publishAt: new Date(Date.now() + 400 * 86_400_000).toISOString() });
+    assert.equal(tooFar.status, 400);
+    const bad = await call('PATCH', `/api/national-exams/sessions/${sessionId}/schedule`, 'manager', { publishAt: 'demain matin' });
+    assert.equal(bad.status, 400);
+    const denied = await call('PATCH', `/api/national-exams/sessions/${sessionId}/schedule`, 'support', { publishAt: new Date(Date.now() + 5 * 3600e3).toISOString() });
+    assert.equal(denied.status, 403);
+    const at = new Date(Date.now() + 5 * 3600e3).toISOString();
+    const set = await call('PATCH', `/api/national-exams/sessions/${sessionId}/schedule`, 'manager', { publishAt: at });
+    assert.equal(set.status, 200, JSON.stringify(set.json));
+    assert.equal(set.json.session.publishAt, at);
+    assert.equal(set.json.session.publishApplied, false);
+    const listed = await call('GET', '/api/public/national-exams/sessions?country=CG');
+    assert.equal(listed.json.sessions[0].publishAt, at);
+    assert.ok(listed.json.serverNow);
+    const beforeTime = await call('POST', '/api/public/national-exams/lookup', null, { sessionId, candidateCode: codeA1, matricule: 'BAC-A-001' });
+    assert.equal(beforeTime.json.published, false);
+    assert.equal(beforeTime.json.reason, 'publication');
+    // Le moment venu, la publication s'applique seule (on avance l'horloge de la fonction, pas le serveur).
+    applyScheduledPublications(new Date(Date.now() + 6 * 3600e3).toISOString());
+    const atTime = await call('POST', '/api/public/national-exams/lookup', null, { sessionId, candidateCode: codeA1, matricule: 'BAC-A-001' });
+    assert.equal(atTime.json.published, true);
+    const admin = await call('GET', '/api/national-exams/sessions', 'manager');
+    const row = admin.json.sessions.find((item) => item.id === sessionId);
+    assert.equal(row.status, 'publiee');
+    assert.equal(row.availability, 'active');
+    assert.equal(row.publishApplied, true);
+    assert.equal(row.hasResults, true);
+    const late = await call('PATCH', `/api/national-exams/sessions/${sessionId}/schedule`, 'manager', { publishAt: new Date(Date.now() + 5 * 3600e3).toISOString() });
+    assert.equal(late.status, 409);
+    // Désactivation manuelle après publication : elle tient, la programmation déjà appliquée n'est jamais rejouée.
+    const off = await call('PATCH', `/api/national-exams/sessions/${sessionId}/availability`, 'manager', { availability: 'desactivee' });
+    assert.equal(off.status, 200);
+    applyScheduledPublications(new Date(Date.now() + 48 * 3600e3).toISOString());
+    const stillOff = await call('POST', '/api/public/national-exams/lookup', null, { sessionId, candidateCode: codeA1, matricule: 'BAC-A-001' });
+    assert.equal(stillOff.status, 404);
+    // Annulation d'une programmation en attente.
+    const reset = await call('PATCH', `/api/national-exams/sessions/${sessionId}/status`, 'manager', { status: 'fermee' });
+    assert.equal(reset.status, 200);
+    const again = await call('PATCH', `/api/national-exams/sessions/${sessionId}/schedule`, 'manager', { publishAt: new Date(Date.now() + 5 * 3600e3).toISOString() });
+    assert.equal(again.status, 200, JSON.stringify(again.json));
+    const cancelled = await call('PATCH', `/api/national-exams/sessions/${sessionId}/schedule`, 'manager', { publishAt: null });
+    assert.equal(cancelled.status, 200);
+    assert.equal(cancelled.json.session.publishAt, null);
+    const back = await call('PATCH', `/api/national-exams/sessions/${sessionId}/schedule`, 'manager', { publishAt: new Date(Date.now() + 5 * 3600e3).toISOString() });
+    assert.equal(back.status, 200);
+    const disabling = await call('PATCH', `/api/national-exams/sessions/${sessionId}/availability`, 'manager', { availability: 'attente' });
+    assert.equal(disabling.status, 200);
+    const cleared = await call('GET', '/api/national-exams/sessions', 'manager');
+    assert.equal(cleared.json.sessions.find((item) => item.id === sessionId).publishAt, null, 'mettre en attente annule la programmation');
   });
 
   const isolated = all('SELECT school_id AS schoolId FROM national_exam_candidates').every((row) => ['exam-a', 'exam-b'].includes(row.schoolId));

@@ -67,7 +67,29 @@ const sessionPayload = (row) => ({
   status: row.status,
   availability: row.availability ?? 'attente',
   publishedAt: row.published_at,
+  publishAt: row.publish_at ?? null,
+  publishApplied: Boolean(row.publish_applied),
 });
+
+const MAX_SCHEDULE_DAYS = 366;
+
+/**
+ * Publication automatique : à l'heure programmée, la session passe « publiée » et « active »,
+ * uniquement si au moins un résultat est saisi. Appelée avant chaque lecture, sans tâche de fond.
+ * Une désactivation manuelle annule la programmation en attente ; une fois appliquée,
+ * elle n'est jamais rejouée.
+ */
+export function applyScheduledPublications(at = new Date().toISOString()) {
+  run(`UPDATE national_exam_sessions SET status = ?, availability = ?, published_at = ?, publish_applied = 1, updated_at = ?
+    WHERE publish_at IS NOT NULL AND publish_applied = 0 AND publish_at <= ? AND status <> ?
+      AND EXISTS (SELECT 1 FROM national_exam_results r JOIN national_exam_candidates c ON c.id = r.candidate_id WHERE c.session_id = national_exam_sessions.id)`,
+  PUBLISHED, AVAILABLE, at, at, at, PUBLISHED);
+}
+
+/** Annule une programmation qui n'a pas encore été appliquée. */
+function cancelPendingSchedule(sessionId) {
+  run('UPDATE national_exam_sessions SET publish_at = NULL, updated_at = ? WHERE id = ? AND publish_applied = 0', now(), sessionId);
+}
 
 /** Vue publique d'une session : pas de statut interne, seulement ce que le public peut savoir. */
 const publicSessionPayload = (row) => ({
@@ -78,6 +100,7 @@ const publicSessionPayload = (row) => ({
   availability: row.availability ?? 'attente',
   published: row.status === PUBLISHED,
   consultable: row.status === PUBLISHED && (row.availability ?? 'attente') === AVAILABLE,
+  publishAt: row.publish_at && !row.publish_applied ? row.publish_at : null,
 });
 
 /* --------------------------- Accès public --------------------------- */
@@ -96,6 +119,7 @@ function tooManyAttempts(ip) {
 }
 
 publicRouter.get('/countries', asyncHandler(async (req, res) => {
+  applyScheduledPublications();
   const rows = all(`SELECT DISTINCT country_code AS code, country_name AS name FROM national_exam_sessions
     WHERE availability <> ? ORDER BY country_name COLLATE NOCASE`, HIDDEN);
   res.json({ countries: rows });
@@ -104,9 +128,10 @@ publicRouter.get('/countries', asyncHandler(async (req, res) => {
 publicRouter.get('/sessions', asyncHandler(async (req, res) => {
   const country = String(req.query.country ?? '').toUpperCase();
   if (!AFRICAN_COUNTRY_BY_CODE.has(country)) throw badRequest('Choisissez un pays.');
+  applyScheduledPublications();
   const rows = all(`SELECT * FROM national_exam_sessions WHERE country_code = ? AND availability <> ?
     ORDER BY exam_year DESC, exam_name COLLATE NOCASE`, country, HIDDEN);
-  res.json({ sessions: rows.map(publicSessionPayload) });
+  res.json({ serverNow: now(), sessions: rows.map(publicSessionPayload) });
 }));
 
 /**
@@ -115,6 +140,7 @@ publicRouter.get('/sessions', asyncHandler(async (req, res) => {
  * qu'une fois la session publiée et consultable. Renvoie null si rien ne correspond.
  */
 export function candidateLookupOf({ sessionId, candidateCode, matricule }) {
+  applyScheduledPublications();
   const row = get(`SELECT c.candidate_code AS candidateCode, s.first_name AS firstName, s.last_name AS lastName,
       t.name AS schoolName, cl.name AS className, sess.exam_name AS examName, sess.exam_year AS examYear, sess.country_name AS countryName,
       sess.passing_average AS passing, sess.status AS status, sess.availability AS availability, r.average AS average, r.decision AS decision
@@ -136,10 +162,15 @@ export function candidateLookupOf({ sessionId, candidateCode, matricule }) {
     examYear: row.examYear,
     countryName: row.countryName,
   };
-  const published = row.status === PUBLISHED && row.availability === AVAILABLE && row.average !== null && row.average !== undefined;
+  const sessionOpen = row.status === PUBLISHED && row.availability === AVAILABLE;
+  const hasResult = row.average !== null && row.average !== undefined;
+  const published = sessionOpen && hasResult;
+  // reason : 'saisie' = note pas encore entrée pour cet élève ; 'publication' = examen pas encore publié.
+  const reason = published ? null : (sessionOpen ? 'saisie' : 'publication');
   return {
     student,
     published,
+    reason,
     result: published ? { ...student, average: row.average, decision: row.decision, mention: mentionOf(row.average, row.passing) } : null,
   };
 }
@@ -151,6 +182,7 @@ export function publishedResultOf(input) {
 
 /** Sessions visibles du public pour un pays (sans statut interne). */
 export function publicSessionsOf(countryCode) {
+  applyScheduledPublications();
   const rows = all(`SELECT * FROM national_exam_sessions WHERE country_code = ? AND availability <> ?
     ORDER BY exam_year DESC, exam_name COLLATE NOCASE`, countryCode, HIDDEN);
   return rows.map(publicSessionPayload);
@@ -189,13 +221,21 @@ publicRouter.post('/results', asyncHandler(async (req, res) => {
 const router = Router();
 
 router.get('/sessions', asyncHandler(async (req, res) => {
+  applyScheduledPublications();
   const rows = all('SELECT * FROM national_exam_sessions ORDER BY exam_year DESC, country_name COLLATE NOCASE, exam_name COLLATE NOCASE');
   const school = schoolOf(req.user);
   const counts = new Map(all(`SELECT session_id AS id, COUNT(*) AS count FROM national_exam_candidates
     ${isPlatform(req.user) ? '' : 'WHERE school_id = ?'} GROUP BY session_id`,
   ...(isPlatform(req.user) ? [] : [school])).map((row) => [row.id, row.count]));
+  const withResults = new Set(all(`SELECT DISTINCT c.session_id AS id FROM national_exam_results r
+    JOIN national_exam_candidates c ON c.id = r.candidate_id`).map((row) => row.id));
   res.json({
-    sessions: rows.map((row) => ({ ...sessionPayload(row), candidateCount: counts.get(row.id) ?? 0 })),
+    serverNow: now(),
+    sessions: rows.map((row) => ({
+      ...sessionPayload(row),
+      candidateCount: counts.get(row.id) ?? 0,
+      hasResults: withResults.has(row.id),
+    })),
   });
 }));
 
@@ -234,9 +274,36 @@ router.patch('/sessions/:id/status', requirePlatform('owner', 'manager'), asyncH
     if (!count) throw conflict('Saisissez au moins un résultat avant de publier.');
   }
   const at = now();
-  run('UPDATE national_exam_sessions SET status = ?, published_at = ?, updated_at = ? WHERE id = ?',
-    status, status === PUBLISHED ? at : null, at, session.id);
-  recordAudit({ req, action: 'examen_national.statut', entity: 'national_exam_session', entityId: session.id, before: { status: session.status }, after: { status } });
+  cancelPendingSchedule(session.id);
+  // Publier rend les résultats consultables tout de suite : l'examen passe « active ».
+  const availability = status === PUBLISHED ? AVAILABLE : (session.availability ?? 'attente');
+  run('UPDATE national_exam_sessions SET status = ?, published_at = ?, availability = ?, updated_at = ? WHERE id = ?',
+    status, status === PUBLISHED ? at : null, availability, at, session.id);
+  recordAudit({ req, action: 'examen_national.statut', entity: 'national_exam_session', entityId: session.id,
+    before: { status: session.status, availability: session.availability ?? 'attente' }, after: { status, availability } });
+  res.json({ session: sessionPayload(sessionOrThrow(session.id)) });
+}));
+
+const scheduleSchema = z.object({ publishAt: z.string().nullable() });
+
+/** Programme la publication automatique (ou annule la programmation en attente). */
+router.patch('/sessions/:id/schedule', requirePlatform('owner', 'manager'), asyncHandler(async (req, res) => {
+  const session = sessionOrThrow(req.params.id);
+  const { publishAt } = parseBody(scheduleSchema, req.body ?? {});
+  if (publishAt === null) {
+    if (session.publish_applied) throw conflict('La publication programmée a déjà été effectuée. Retirez la publication pour l’annuler.');
+    cancelPendingSchedule(session.id);
+    recordAudit({ req, action: 'examen_national.programmation', entity: 'national_exam_session', entityId: session.id, before: { publishAt: session.publish_at ?? null }, after: { publishAt: null } });
+    return res.json({ session: sessionPayload(sessionOrThrow(session.id)) });
+  }
+  if (session.status === PUBLISHED) throw conflict('Les résultats sont déjà publiés.');
+  const when = new Date(publishAt);
+  if (Number.isNaN(when.getTime())) throw badRequest('Date de publication invalide.');
+  const nowMs = Date.now();
+  if (when.getTime() <= nowMs + 60_000) throw badRequest('La publication doit être programmée au moins une minute à l’avance.');
+  if (when.getTime() > nowMs + MAX_SCHEDULE_DAYS * 86_400_000) throw badRequest('La publication ne peut pas être programmée au-delà d’un an.');
+  run('UPDATE national_exam_sessions SET publish_at = ?, publish_applied = 0, updated_at = ? WHERE id = ?', when.toISOString(), now(), session.id);
+  recordAudit({ req, action: 'examen_national.programmation', entity: 'national_exam_session', entityId: session.id, before: { publishAt: session.publish_at ?? null }, after: { publishAt: when.toISOString() } });
   res.json({ session: sessionPayload(sessionOrThrow(session.id)) });
 }));
 
@@ -246,6 +313,7 @@ const availabilitySchema = z.object({ availability: z.enum(AVAILABILITY, { error
 router.patch('/sessions/:id/availability', requirePlatform('owner', 'manager'), asyncHandler(async (req, res) => {
   const session = sessionOrThrow(req.params.id);
   const { availability } = parseBody(availabilitySchema, req.body ?? {});
+  if (availability !== AVAILABLE) cancelPendingSchedule(session.id);
   run('UPDATE national_exam_sessions SET availability = ?, updated_at = ? WHERE id = ?', availability, now(), session.id);
   recordAudit({ req, action: 'examen_national.disponibilite', entity: 'national_exam_session', entityId: session.id, before: { availability: session.availability ?? 'attente' }, after: { availability } });
   res.json({ session: sessionPayload(sessionOrThrow(session.id)) });

@@ -2067,6 +2067,9 @@ export function migrate() {
   ensureColumn('users', 'ministry_unit_id', 'TEXT');
   ensureColumn('users', 'ministry_role_id', 'TEXT');
   ensureColumn('national_exam_sessions', 'availability', "TEXT NOT NULL DEFAULT 'attente'");
+  // Publication programmée : heure (ISO UTC) à laquelle les résultats deviennent visibles automatiquement.
+  ensureColumn('national_exam_sessions', 'publish_at', 'TEXT');
+  ensureColumn('national_exam_sessions', 'publish_applied', 'INTEGER NOT NULL DEFAULT 0');
   // Permissions des rôles ministère (liste JSON) et rôle « Responsable » intégré à chaque espace.
   ensureColumn('ministry_roles', 'permissions', "TEXT NOT NULL DEFAULT '[]'");
   ensureColumn('ministry_roles', 'builtin', 'INTEGER NOT NULL DEFAULT 0');

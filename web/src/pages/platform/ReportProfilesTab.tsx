@@ -17,6 +17,12 @@ type Profile = {
   ministry: string; division: string; periodLabel: string; periods: number; scale: number; passing: number;
   signatures: string[]; mentions: { min: number; label: string }[]; headings: Record<string, string>;
 };
+type AiSuggestion = {
+  ministry?: string; division?: string; periodLabel?: string; periods?: number; scale?: number; passing?: number;
+  signatures?: string[]; mentions?: { min: number; label: string }[]; headings?: Record<string, string>; notes?: string | null;
+};
+type AiAnalysis = { suggestion: AiSuggestion; status: string };
+
 type CountryItem = {
   code: string; name: string; region: string; hasPreset: boolean; hasOverride: boolean; updatedAt: string | null;
   validated: boolean; hasReference: boolean; referenceName: string | null; emblem: string | null; blocks: { photo: boolean; qr: boolean };
@@ -294,7 +300,41 @@ function CountryEditor({ item, canWrite, onSaved, onReset, onError }: {
     onSuccess: onReset,
     onError,
   });
+  const [photo, setPhoto] = useState<string | null>(null);
+  const [analysis, setAnalysis] = useState<AiSuggestion | null>(null);
+  const analyse = useMutation({
+    mutationFn: () => post<AiAnalysis>(`/platform/report-profiles/${item.code}/ai-analysis`, photo ? { image: photo } : {}),
+    onSuccess: (data) => setAnalysis(data.suggestion),
+    onError,
+  });
   const set = (patch: Partial<typeof form>) => setForm((previous) => ({ ...previous, ...patch }));
+  // Applique le brouillon au formulaire : rien n'est enregistré avant « Enregistrer ».
+  const applyAnalysis = () => {
+    if (!analysis) return;
+    set({
+      ...(analysis.ministry ? { ministry: analysis.ministry } : {}),
+      ...(analysis.division ? { division: analysis.division } : {}),
+      ...(analysis.periodLabel ? { periodLabel: analysis.periodLabel } : {}),
+      ...(analysis.periods ? { periods: String(analysis.periods) } : {}),
+      ...(analysis.scale ? { scale: String(analysis.scale) } : {}),
+      ...(analysis.passing !== undefined ? { passing: String(analysis.passing) } : {}),
+      ...(analysis.signatures ? { signatures: analysis.signatures.join('\n') } : {}),
+      ...(analysis.mentions ? { mentions: mentionsToText(analysis.mentions) } : {}),
+      ...(analysis.headings ? { headings: { ...form.headings, ...analysis.headings } } : {}),
+      validated: false,
+    });
+  };
+  const pickPhoto = async (event: ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0];
+    event.target.value = '';
+    if (!file) return;
+    try {
+      setPhoto(await compressImage(file, { maxSize: 1400, quality: 0.85 }));
+      setAnalysis(null);
+    } catch (err) {
+      onError(err);
+    }
+  };
   const presetHint = (value: string | number) => `${__snaT('Prédéfini')} : ${value}`;
   const pickEmblem = async (event: ChangeEvent<HTMLInputElement>) => {
     const file = event.target.files?.[0];
@@ -343,6 +383,38 @@ function CountryEditor({ item, canWrite, onSaved, onReset, onError }: {
               {showReference && reference.data && (
                 <img src={reference.data.reference} alt={__snaT('Modèle officiel reçu')} style={{ maxWidth: '100%', borderRadius: 8, border: '1px solid var(--border)' }} />
               )}
+            </div>
+          )}
+        </div>
+
+        <div className="stack gap-8" style={{ border: '1px solid var(--border)', borderRadius: 10, padding: 12 }}>
+          <strong>{__snaT('Analyse IA du modèle')}</strong>
+          <p className="small muted" style={{ margin: 0 }}>
+            {__snaT('Importez la photo d’un bulletin, ou utilisez le modèle reçu. L’IA propose des réglages ; rien n’est enregistré tant que vous ne validez pas.')}
+          </p>
+          <div className="row gap-8" style={{ flexWrap: 'wrap', alignItems: 'center' }}>
+            <input type="file" accept="image/jpeg,image/png,image/webp" aria-label={__snaT('Photo du bulletin')} onChange={pickPhoto} disabled={!canWrite} />
+            {photo && <span className="small muted">{__snaT('Photo prête')}</span>}
+            <Button size="sm" variant="primary" icon={Search} disabled={!canWrite || (!photo && !item.hasReference)} loading={analyse.isPending} onClick={() => analyse.mutate()}>
+              {__snaT('Analyser avec l’IA')}
+            </Button>
+          </div>
+          {!photo && !item.hasReference && <p className="small muted" style={{ margin: 0 }}>{__snaT('Pays sans modèle reçu : importez une photo ou demandez-la à la super-administration.')}</p>}
+          {analysis && (
+            <div className="stack gap-6" role="status">
+              <span className="badge badge-warning" style={{ alignSelf: 'flex-start' }}>{__snaT('En attente de validation')}</span>
+              <ul className="small" style={{ margin: 0, paddingLeft: 18 }}>
+                {analysis.ministry && <li>{__snaT('Ministère')} : {analysis.ministry}</li>}
+                {analysis.scale && <li>{__snaT('Échelle')} : /{analysis.scale} · {__snaT('réussite')} {analysis.passing ?? '—'}</li>}
+                {analysis.periodLabel && <li>{__snaT('Périodes')} : {analysis.periodLabel}{analysis.periods ? ` (${analysis.periods})` : ''}</li>}
+                {analysis.signatures && <li>{__snaT('Signatures')} : {analysis.signatures.join(' · ')}</li>}
+                {analysis.mentions && <li>{__snaT('Mentions')} : {analysis.mentions.map((m) => `${m.label} (≥ ${m.min})`).join(' · ')}</li>}
+              </ul>
+              {analysis.notes && <p className="small muted" style={{ margin: 0 }}>{analysis.notes}</p>}
+              <div className="row gap-8">
+                <Button size="sm" variant="primary" icon={Check} disabled={!canWrite} onClick={applyAnalysis}>{__snaT('Appliquer au formulaire')}</Button>
+                <Button size="sm" variant="ghost" icon={X} onClick={() => setAnalysis(null)}>{__snaT('Ignorer')}</Button>
+              </div>
             </div>
           )}
         </div>
