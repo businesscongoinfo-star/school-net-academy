@@ -639,7 +639,7 @@ export function Platform() {
         {activeTab === 'modules' && <ModulesTab canWrite={['manager', 'owner'].includes(role)} role={role} />}
         {activeTab === 'ministries' && <MinistriesTab canWrite={['manager', 'owner'].includes(role)} />}
         {activeTab === 'bulletins' && <ReportProfilesTab canWrite={['manager', 'owner'].includes(role)} />}
-        {activeTab === 'examens' && <NationalExamsPanel canWrite={['manager', 'owner'].includes(role)} canGrade={['manager', 'owner', 'centre_correction'].includes(role)} />}
+        {activeTab === 'examens' && <NationalExamsPanel canWrite={['manager', 'owner'].includes(role)} canGrade={['manager', 'owner', 'centre_correction'].includes(role)} canManagePartners={role === 'owner'} />}
         {activeTab === 'health' && <HealthTab />}
         {activeTab === 'views' && role === 'owner' && <PageViewsTab />}
         {activeTab === 'preview' && role === 'owner' && <PublicSitePreviewTab />}

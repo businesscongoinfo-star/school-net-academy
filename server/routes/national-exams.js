@@ -18,6 +18,7 @@ import { AFRICAN_COUNTRY_BY_CODE } from '../africanCountries.js';
 import { recordAudit } from '../audit.js';
 import { asyncHandler, badRequest, conflict, forbidden, notFound, parseBody } from '../helpers.js';
 import { requirePlatform } from '../platform.js';
+import { createPartnerKey, partnerKeyView, recentPartnerCalls, PARTNER_SCOPES } from '../partnerApi.js';
 
 const UNAVAILABLE = 'Résultats indisponibles pour le moment.';
 const PUBLISHED = 'publiee';
@@ -108,6 +109,67 @@ publicRouter.get('/sessions', asyncHandler(async (req, res) => {
   res.json({ sessions: rows.map(publicSessionPayload) });
 }));
 
+/**
+ * Recherche publique d'un candidat (code candidat + matricule).
+ * Renvoie toujours l'identité de l'élève si l'examen est visible ; le résultat n'est joint
+ * qu'une fois la session publiée et consultable. Renvoie null si rien ne correspond.
+ */
+export function candidateLookupOf({ sessionId, candidateCode, matricule }) {
+  const row = get(`SELECT c.candidate_code AS candidateCode, s.first_name AS firstName, s.last_name AS lastName,
+      t.name AS schoolName, cl.name AS className, sess.exam_name AS examName, sess.exam_year AS examYear, sess.country_name AS countryName,
+      sess.passing_average AS passing, sess.status AS status, sess.availability AS availability, r.average AS average, r.decision AS decision
+    FROM national_exam_candidates c
+    JOIN national_exam_sessions sess ON sess.id = c.session_id
+    JOIN students s ON s.id = c.student_id AND s.school_id = c.school_id
+    LEFT JOIN classes cl ON cl.id = s.class_id
+    LEFT JOIN tenants t ON t.id = c.school_id
+    LEFT JOIN national_exam_results r ON r.candidate_id = c.id
+    WHERE c.session_id = ? AND c.candidate_code = ? AND s.matricule = ?`,
+  sessionId, candidateCode.trim().toUpperCase(), matricule.trim());
+  if (!row || row.availability === HIDDEN) return null;
+  const student = {
+    candidateCode: row.candidateCode,
+    candidateName: `${row.firstName} ${row.lastName}`,
+    schoolName: row.schoolName,
+    className: row.className ?? null,
+    examName: row.examName,
+    examYear: row.examYear,
+    countryName: row.countryName,
+  };
+  const published = row.status === PUBLISHED && row.availability === AVAILABLE && row.average !== null && row.average !== undefined;
+  return {
+    student,
+    published,
+    result: published ? { ...student, average: row.average, decision: row.decision, mention: mentionOf(row.average, row.passing) } : null,
+  };
+}
+
+/** Résultat publié d'un candidat, ou null. Même règle pour la page publique et pour l'API partenaire. */
+export function publishedResultOf(input) {
+  return candidateLookupOf(input)?.result ?? null;
+}
+
+/** Sessions visibles du public pour un pays (sans statut interne). */
+export function publicSessionsOf(countryCode) {
+  const rows = all(`SELECT * FROM national_exam_sessions WHERE country_code = ? AND availability <> ?
+    ORDER BY exam_year DESC, exam_name COLLATE NOCASE`, countryCode, HIDDEN);
+  return rows.map(publicSessionPayload);
+}
+
+publicRouter.post('/lookup', asyncHandler(async (req, res) => {
+  if (tooManyAttempts(req.ip)) {
+    return res.status(429).json({ error: 'Trop de tentatives. Réessayez dans quelques minutes.' });
+  }
+  const data = parseBody(z.object({
+    sessionId: z.string().min(1).max(80),
+    candidateCode: z.string().min(4).max(40),
+    matricule: z.string().min(1).max(40),
+  }), req.body ?? {});
+  const found = candidateLookupOf(data);
+  if (!found) return res.status(404).json({ error: 'Aucun candidat ne correspond à ces identifiants.' });
+  res.json(found);
+}));
+
 publicRouter.post('/results', asyncHandler(async (req, res) => {
   if (tooManyAttempts(req.ip)) {
     return res.status(429).json({ error: 'Trop de tentatives. Réessayez dans quelques minutes.' });
@@ -117,32 +179,9 @@ publicRouter.post('/results', asyncHandler(async (req, res) => {
     candidateCode: z.string().min(4).max(40),
     matricule: z.string().min(1).max(40),
   }), req.body ?? {});
-  const row = get(`SELECT c.candidate_code AS candidateCode, s.first_name AS firstName, s.last_name AS lastName,
-      t.name AS schoolName, sess.exam_name AS examName, sess.exam_year AS examYear, sess.country_name AS countryName,
-      sess.passing_average AS passing, sess.status AS status, sess.availability AS availability, r.average AS average, r.decision AS decision
-    FROM national_exam_candidates c
-    JOIN national_exam_sessions sess ON sess.id = c.session_id
-    JOIN students s ON s.id = c.student_id AND s.school_id = c.school_id
-    LEFT JOIN tenants t ON t.id = c.school_id
-    LEFT JOIN national_exam_results r ON r.candidate_id = c.id
-    WHERE c.session_id = ? AND c.candidate_code = ? AND s.matricule = ?`,
-  data.sessionId, data.candidateCode.trim().toUpperCase(), data.matricule.trim());
-  if (!row || row.status !== PUBLISHED || row.availability !== AVAILABLE || row.average === null || row.average === undefined) {
-    return res.status(404).json({ error: UNAVAILABLE });
-  }
-  res.json({
-    result: {
-      candidateCode: row.candidateCode,
-      candidateName: `${row.firstName} ${row.lastName}`,
-      schoolName: row.schoolName,
-      examName: row.examName,
-      examYear: row.examYear,
-      countryName: row.countryName,
-      average: row.average,
-      decision: row.decision,
-      mention: mentionOf(row.average, row.passing),
-    },
-  });
+  const result = publishedResultOf(data);
+  if (!result) return res.status(404).json({ error: UNAVAILABLE });
+  res.json({ result });
 }));
 
 /* --------------------------- Espace connecté --------------------------- */
@@ -232,6 +271,55 @@ router.post('/sessions/:id/candidates', asyncHandler(async (req, res) => {
        VALUES (?, ?, ?, ?, ?, ?, ?)`, id, session.id, schoolId, student.id, code, req.user.id, now());
   recordAudit({ req, schoolId, action: 'examen_national.candidat_inscrit', entity: 'national_exam_candidate', entityId: id, after: { sessionId: session.id, studentId: student.id } });
   res.status(201).json({ candidate: { id, candidateCode: code, studentName: `${student.firstName} ${student.lastName}` } });
+}));
+
+/* ----------------- Clés partenaires (accord écrit obligatoire) ----------------- */
+
+const partnerKeySchema = z.object({
+  name: z.string().trim().min(3, 'Nom du partenaire requis.').max(120),
+  organisation: z.string().trim().min(2, 'Organisation requise.').max(160),
+  agreementRef: z.string().trim().min(3, 'Référence de l’accord écrit requise.').max(120),
+  agreementDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Date de l’accord invalide.'),
+});
+
+// Réservé au propriétaire : une clé ne se crée pas sans accord écrit sur les données partagées.
+router.get('/partner-keys', requirePlatform('owner'), asyncHandler(async (req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
+  const since = new Date(Date.now() - 7 * 24 * 3600 * 1000).toISOString();
+  const rows = all('SELECT * FROM partner_api_keys ORDER BY created_at DESC');
+  res.json({ keys: rows.map((row) => partnerKeyView(row, since)), scopes: PARTNER_SCOPES });
+}));
+
+router.post('/partner-keys', requirePlatform('owner'), asyncHandler(async (req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
+  const data = parseBody(partnerKeySchema, req.body ?? {});
+  const created = createPartnerKey({ ...data, actorId: req.user.id });
+  recordAudit({
+    req, action: 'partenaire.cle_creee', entity: 'partner_api_key', entityId: created.id,
+    after: { name: data.name, organisation: data.organisation, agreementRef: data.agreementRef, agreementDate: data.agreementDate },
+  });
+  const row = get('SELECT * FROM partner_api_keys WHERE id = ?', created.id);
+  res.status(201).json({ key: created.key, record: partnerKeyView(row, new Date(0).toISOString()) });
+}));
+
+router.post('/partner-keys/:id/revoke', requirePlatform('owner'), asyncHandler(async (req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
+  const row = get('SELECT * FROM partner_api_keys WHERE id = ?', req.params.id);
+  if (!row) throw notFound('Clé introuvable.');
+  if (row.revoked_at) throw conflict('Cette clé est déjà révoquée.');
+  const { reason } = parseBody(z.object({
+    reason: z.string().trim().min(5, 'Indiquez le motif de la révocation (5 caractères minimum).').max(300),
+  }), req.body ?? {});
+  run('UPDATE partner_api_keys SET revoked_at = ?, revoked_reason = ? WHERE id = ?', now(), reason, row.id);
+  recordAudit({ req, action: 'partenaire.cle_revoquee', entity: 'partner_api_key', entityId: row.id, before: { revoked: false }, after: { revoked: true, motif: reason } });
+  res.json({ revoked: true });
+}));
+
+router.get('/partner-keys/:id/calls', requirePlatform('owner'), asyncHandler(async (req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
+  const row = get('SELECT id FROM partner_api_keys WHERE id = ?', req.params.id);
+  if (!row) throw notFound('Clé introuvable.');
+  res.json({ calls: recentPartnerCalls(row.id) });
 }));
 
 // Niveaux d'un établissement, avec ses élèves actifs : base de la sélection pour un examen.

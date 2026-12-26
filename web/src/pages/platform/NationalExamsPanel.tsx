@@ -3,6 +3,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ApiError, del, get, patch, post, put } from '../../lib/api';
 import { Button, Field, Input, Select } from '../../components/ui';
 import { COUNTRIES } from '../../lib/countries';
+import { PartnerKeysPanel } from './PartnerKeysPanel';
 import { translate as translateStaticUI, useLanguage as useLanguageForStaticUI } from '../../lib/language';
 import type { TenantSummary } from '../../lib/types';
 
@@ -87,7 +88,7 @@ function parseMatricules(text: string): string[] {
  * ou par matricule), saisie des moyennes (centre de correction) et publication.
  * Chaque rôle n'accède qu'aux actions qui lui sont confiées.
  */
-export function NationalExamsPanel({ canWrite, canGrade = canWrite }: { canWrite: boolean; canGrade?: boolean }) {
+export function NationalExamsPanel({ canWrite, canGrade = canWrite, canManagePartners = false }: { canWrite: boolean; canGrade?: boolean; canManagePartners?: boolean }) {
   const language = useLanguageForStaticUI();
   const __snaT = (text: string) => translateStaticUI(language, text);
   const queryClient = useQueryClient();
@@ -720,6 +721,8 @@ export function NationalExamsPanel({ canWrite, canGrade = canWrite }: { canWrite
           </div>
         </>
       )}
+
+      {canManagePartners && <PartnerKeysPanel />}
     </section>
   );
 }
