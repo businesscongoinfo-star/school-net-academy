@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { CreditCard, Layers, Trash2 } from 'lucide-react';
+import { CreditCard, Layers, MessageSquare, Trash2 } from 'lucide-react';
 import { ApiError, get, post, put } from '../../lib/api';
 import { useLanguage as useLanguageForStaticUI, translate as translateStaticUI } from '../../lib/language';
 import { Badge, Button, Card, Select } from '../../components/ui';
@@ -9,6 +9,7 @@ import { formatDate, formatNumber } from '../../lib/format';
 
 type Offer = {
   id: string; name: string; standard: boolean; baseModules: string[]; extraModules: string[]; modules: string[];
+  removedChannels?: string[];
 };
 type Catalog = { offers: Offer[]; modules: { code: string; label: string }[] };
 type Addon = {
@@ -57,6 +58,22 @@ export function ServiceAddonsPanel({ role, tenantId }: { role: string; tenantId:
       : [...selectedExtras, code];
     setEdits((current) => ({ ...current, [offer.id]: next }));
   }
+
+  // ---- SMS retiré de l'offre (même prix ; réservé au super administrateur) ----
+  const [smsReason, setSmsReason] = useState('');
+  const smsRemoved = offer?.removedChannels?.includes('sms') ?? false;
+  const saveSms = useMutation({
+    mutationFn: (removed: boolean) => put(`/platform/service-offers/${encodeURIComponent(offer!.id)}/channels/sms`, {
+      removed,
+      reason: smsReason.trim(),
+    }),
+    onSuccess: (_data, removed) => {
+      success(__snaT(removed ? 'SMS retiré de l’offre.' : 'SMS rétabli dans l’offre.'));
+      setSmsReason('');
+      queryClient.invalidateQueries({ queryKey: ['platform', 'service-offers'] });
+    },
+    onError: (err) => toastError(err instanceof ApiError ? err.message : __snaT('Enregistrement impossible.')),
+  });
 
   const saveOffer = useMutation({
     mutationFn: () => put(`/platform/service-offers/${encodeURIComponent(offer!.id)}`, {
@@ -173,6 +190,33 @@ export function ServiceAddonsPanel({ role, tenantId }: { role: string; tenantId:
                     >
                       {__snaT('Enregistrer les services de l’offre')}
                     </Button>
+                  </div>
+                  <div className="stack gap-8" style={{ borderTop: '1px solid var(--line, #e5e7eb)', paddingTop: 12 }}>
+                    <div className="row gap-8 wrap" style={{ alignItems: 'center' }}>
+                      <MessageSquare size={16} aria-hidden="true" />
+                      <strong>{__snaT('SMS de l’offre')}</strong>
+                      {smsRemoved
+                        ? <Badge tone="warning">{__snaT('SMS retiré')}</Badge>
+                        : <Badge tone="neutral">{__snaT('SMS inclus')}</Badge>}
+                    </div>
+                    <p className="muted" style={{ margin: 0 }}>
+                      {__snaT('Le prix de l’offre ne change pas. Les abonnés de cette offre ne reçoivent plus de SMS ; le courriel et les autres canaux restent actifs.')}
+                    </p>
+                    {canOffers && (
+                      <div className="row gap-12 wrap" style={{ alignItems: 'flex-end' }}>
+                        <label className="field grow" style={{ minWidth: 260 }}>
+                          {__snaT('Motif du changement')}
+                          <input className="input" value={smsReason} maxLength={300} onChange={(event) => setSmsReason(event.target.value)} />
+                        </label>
+                        <Button
+                          variant={smsRemoved ? 'secondary' : 'danger'}
+                          disabled={smsReason.trim().length < 5 || saveSms.isPending}
+                          onClick={() => saveSms.mutate(!smsRemoved)}
+                        >
+                          {smsRemoved ? __snaT('Rétablir le SMS') : __snaT('Retirer le SMS de cette offre')}
+                        </Button>
+                      </div>
+                    )}
                   </div>
                 </>
               )}

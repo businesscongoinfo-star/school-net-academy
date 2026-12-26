@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ApiError, del, get, patch, post, put } from '../../lib/api';
 import { Button, Field, Input, Select } from '../../components/ui';
@@ -7,6 +7,7 @@ import { translate as translateStaticUI, useLanguage as useLanguageForStaticUI }
 import type { TenantSummary } from '../../lib/types';
 
 type SessionStatus = 'inscriptions' | 'fermee' | 'publiee';
+type Availability = 'active' | 'attente' | 'desactivee';
 
 type Session = {
   id: string;
@@ -16,6 +17,7 @@ type Session = {
   examYear: number;
   passingAverage: number;
   status: SessionStatus;
+  availability: Availability;
   publishedAt: string | null;
   candidateCount?: number;
 };
@@ -33,10 +35,26 @@ type Candidate = {
   mention: string | null;
 };
 
+type SchoolStudent = {
+  id: string;
+  matricule: string;
+  name: string;
+  className: string | null;
+  candidateId: string | null;
+  candidateCode: string | null;
+};
+
+type SchoolLevels = {
+  school: { id: string; name: string; countryCode: string };
+  session: Session | null;
+  levels: { level: string; students: SchoolStudent[] }[];
+};
+
 /**
- * Examens nationaux : ouverture des sessions, inscriptions des candidats par
- * matricule, saisie des moyennes et publication. Réservé au propriétaire et au
- * gestionnaire de la plateforme.
+ * Examens nationaux : sessions par pays, disponibilité sur la page publique,
+ * choix d'un établissement puis de ses élèves par niveau, inscription (groupée
+ * ou par matricule), saisie des moyennes (centre de correction) et publication.
+ * Chaque rôle n'accède qu'aux actions qui lui sont confiées.
  */
 export function NationalExamsPanel({ canWrite, canGrade = canWrite }: { canWrite: boolean; canGrade?: boolean }) {
   const language = useLanguageForStaticUI();
@@ -44,10 +62,13 @@ export function NationalExamsPanel({ canWrite, canGrade = canWrite }: { canWrite
   const queryClient = useQueryClient();
   const [selected, setSelected] = useState('');
   const [error, setError] = useState('');
+  const [notice, setNotice] = useState('');
   const [draft, setDraft] = useState({ countryCode: 'CG', examName: '', examYear: String(new Date().getFullYear() + 1), passingAverage: '10' });
   const [scores, setScores] = useState<Record<string, string>>({});
   const [matricule, setMatricule] = useState('');
   const [schoolId, setSchoolId] = useState('');
+  const [checked, setChecked] = useState<Record<string, boolean>>({});
+  const [filter, setFilter] = useState('');
 
   const sessions = useQuery({
     queryKey: ['national-exams', 'sessions'],
@@ -63,11 +84,17 @@ export function NationalExamsPanel({ canWrite, canGrade = canWrite }: { canWrite
     queryFn: () => get<{ items: TenantSummary[] }>('/platform/tenants'),
     enabled: canWrite,
   });
+  const levels = useQuery({
+    queryKey: ['national-exams', 'levels', schoolId, selected],
+    queryFn: () => get<SchoolLevels>(`/national-exams/schools/${encodeURIComponent(schoolId)}/levels?sessionId=${encodeURIComponent(selected)}`),
+    enabled: canWrite && Boolean(schoolId) && Boolean(selected),
+  });
 
   const refresh = () => queryClient.invalidateQueries({ queryKey: ['national-exams'] });
   const act = useMutation({
     mutationFn: async (work: () => Promise<unknown>) => {
       setError('');
+      setNotice('');
       await work();
     },
     onSuccess: () => refresh(),
@@ -77,6 +104,28 @@ export function NationalExamsPanel({ canWrite, canGrade = canWrite }: { canWrite
   const session = sessions.data?.sessions.find((item) => item.id === selected) ?? null;
   const rows = candidates.data?.candidates ?? [];
   const locked = session?.status === 'publiee';
+  const graded = rows.filter((row) => row.average !== null).length;
+  const visibleRows = useMemo(() => {
+    const term = filter.trim().toLowerCase();
+    if (!term) return rows;
+    return rows.filter((row) => [row.candidateCode, row.studentName, row.matricule, row.className ?? '', row.schoolName ?? '']
+      .some((value) => value.toLowerCase().includes(term)));
+  }, [rows, filter]);
+
+  const selectedIds = Object.entries(checked).filter(([, value]) => value).map(([key]) => key);
+  const levelGroups = levels.data?.levels ?? [];
+  const studentsCount = levelGroups.reduce((total, group) => total + group.students.length, 0);
+
+  const statusLabel: Record<SessionStatus, string> = {
+    inscriptions: __snaT('Inscriptions ouvertes'),
+    fermee: __snaT('Inscriptions fermées'),
+    publiee: __snaT('Résultats publiés'),
+  };
+  const availabilityLabel: Record<Availability, string> = {
+    active: __snaT('Active'),
+    attente: __snaT('En attente'),
+    desactivee: __snaT('Désactivée'),
+  };
 
   const createSession = () => act.mutate(async () => {
     await post('/national-exams/sessions', {
@@ -86,16 +135,49 @@ export function NationalExamsPanel({ canWrite, canGrade = canWrite }: { canWrite
       passingAverage: Number(draft.passingAverage),
     });
     setDraft((current) => ({ ...current, examName: '' }));
+    setNotice(__snaT('Session créée. Elle reste en attente tant que vous ne l’activez pas.'));
   });
 
   const setStatus = (id: string, status: SessionStatus) => act.mutate(async () => {
     await patch(`/national-exams/sessions/${id}/status`, { status });
   });
 
+  const setAvailability = (id: string, availability: Availability) => act.mutate(async () => {
+    await patch(`/national-exams/sessions/${id}/availability`, { availability });
+    setNotice(__snaT('Disponibilité mise à jour sur la page publique.'));
+  });
+
+  const toggleStudent = (studentId: string) => {
+    setChecked((current) => ({ ...current, [studentId]: !current[studentId] }));
+  };
+
+  const toggleLevel = (students: SchoolStudent[], value: boolean) => {
+    setChecked((current) => {
+      const next = { ...current };
+      for (const student of students) {
+        if (!student.candidateCode) next[student.id] = value;
+      }
+      return next;
+    });
+  };
+
+  const registerSelected = () => act.mutate(async () => {
+    if (!selected || !schoolId || !selectedIds.length) return;
+    const result = await post<{ created: unknown[]; skipped: unknown[] }>(
+      `/national-exams/sessions/${selected}/candidates/bulk`,
+      { schoolId, studentIds: selectedIds },
+    );
+    setChecked({});
+    setNotice(__snaT('{count} élève(s) inscrit(s). {skipped} ignoré(s), déjà inscrit(s) ou hors établissement.')
+      .replace('{count}', String(result.created.length))
+      .replace('{skipped}', String(result.skipped.length)));
+  });
+
   const addCandidate = () => act.mutate(async () => {
     if (!selected) return;
     await post(`/national-exams/sessions/${selected}/candidates`, { matricule: matricule.trim(), schoolId });
     setMatricule('');
+    setNotice(__snaT('Candidat inscrit. Son code candidat est attribué.'));
   });
 
   const removeCandidate = (candidateId: string) => act.mutate(async () => {
@@ -109,146 +191,265 @@ export function NationalExamsPanel({ canWrite, canGrade = canWrite }: { canWrite
     if (!results.length) throw new ApiError(__snaT('Saisissez au moins une moyenne.'), 400);
     await put(`/national-exams/sessions/${selected}/results`, { results });
     setScores({});
+    setNotice(__snaT('Moyennes enregistrées.'));
   });
 
-  const statusLabel: Record<SessionStatus, string> = {
-    inscriptions: __snaT('Inscriptions ouvertes'),
-    fermee: __snaT('Inscriptions fermées'),
-    publiee: __snaT('Résultats publiés'),
-  };
-
   return (
-    <section className="card" aria-labelledby="national-exams-title">
-      <h2 id="national-exams-title">{__snaT('Examens nationaux')}</h2>
-      <p className="muted">{__snaT('Ouvrez une session par pays et par examen, inscrivez les candidats par matricule, saisissez les moyennes puis publiez. Tant que la publication n’est pas faite, les résultats restent indisponibles pour le public.')}</p>
+    <section className="card ne-panel" aria-labelledby="national-exams-title">
+      <header className="ne-head">
+        <h2 id="national-exams-title">{__snaT('Examens nationaux')}</h2>
+        <p className="muted">{__snaT('Ouvrez une session par pays et par examen, activez-la sur la page publique, inscrivez les candidats par matricule, saisissez les moyennes puis publiez. Tant que la publication n’est pas faite, les résultats restent indisponibles pour le public.')}</p>
+      </header>
 
       {error && <div className="alert alert-error" role="alert">{error}</div>}
+      {notice && <div className="alert alert-success" role="status">{notice}</div>}
 
       {canWrite && (
-        <div className="grid-form">
-          <Field label={__snaT('Pays')} htmlFor="ne-country">
-            <Select id="ne-country" value={draft.countryCode} onChange={(event) => setDraft({ ...draft, countryCode: event.target.value })}>
-              {COUNTRIES.map((country) => <option key={country.code} value={country.code}>{country.name}</option>)}
-            </Select>
-          </Field>
-          <Field label={__snaT('Examen')} htmlFor="ne-exam">
-            <Input id="ne-exam" value={draft.examName} placeholder={__snaT('Ex. Baccalauréat, BEPC, CEP')} onChange={(event) => setDraft({ ...draft, examName: event.target.value })} />
-          </Field>
-          <Field label={__snaT('Année')} htmlFor="ne-year">
-            <Input id="ne-year" type="number" min={2000} max={2100} value={draft.examYear} onChange={(event) => setDraft({ ...draft, examYear: event.target.value })} />
-          </Field>
-          <Field label={__snaT('Moyenne de réussite')} htmlFor="ne-pass">
-            <Input id="ne-pass" type="number" min={0} max={20} step={0.5} value={draft.passingAverage} onChange={(event) => setDraft({ ...draft, passingAverage: event.target.value })} />
-          </Field>
-          <Button variant="primary" loading={act.isPending} disabled={!draft.examName.trim()} onClick={createSession}>{__snaT('Créer la session')}</Button>
+        <div className="ne-block">
+          <h3>{__snaT('Nouvelle session')}</h3>
+          <div className="grid-form">
+            <Field label={__snaT('Pays')} htmlFor="ne-country">
+              <Select id="ne-country" value={draft.countryCode} onChange={(event) => setDraft({ ...draft, countryCode: event.target.value })}>
+                {COUNTRIES.map((country) => <option key={country.code} value={country.code}>{country.name}</option>)}
+              </Select>
+            </Field>
+            <Field label={__snaT('Examen')} htmlFor="ne-exam">
+              <Input id="ne-exam" value={draft.examName} placeholder={__snaT('Ex. Baccalauréat, BEPC, CEP')} onChange={(event) => setDraft({ ...draft, examName: event.target.value })} />
+            </Field>
+            <Field label={__snaT('Année')} htmlFor="ne-year">
+              <Input id="ne-year" type="number" min={2000} max={2100} value={draft.examYear} onChange={(event) => setDraft({ ...draft, examYear: event.target.value })} />
+            </Field>
+            <Field label={__snaT('Moyenne de réussite')} htmlFor="ne-pass">
+              <Input id="ne-pass" type="number" min={0} max={20} step={0.5} value={draft.passingAverage} onChange={(event) => setDraft({ ...draft, passingAverage: event.target.value })} />
+            </Field>
+          </div>
+          <div>
+            <Button variant="primary" loading={act.isPending} disabled={!draft.examName.trim()} onClick={createSession}>{__snaT('Créer la session')}</Button>
+          </div>
         </div>
       )}
 
-      <div className="table-wrap">
-        <table className="table">
-          <thead>
-            <tr>
-              <th>{__snaT('Pays')}</th>
-              <th>{__snaT('Examen')}</th>
-              <th>{__snaT('Année')}</th>
-              <th>{__snaT('Statut')}</th>
-              <th>{__snaT('Candidats')}</th>
-              <th>{__snaT('Actions')}</th>
-            </tr>
-          </thead>
-          <tbody>
-            {(sessions.data?.sessions ?? []).map((item) => (
-              <tr key={item.id} className={item.id === selected ? 'is-selected' : undefined} onClick={() => { setSelected(item.id); setScores({}); }}>
-                <td>{item.countryName}</td>
-                <td>{item.examName}</td>
-                <td>{item.examYear}</td>
-                <td>{statusLabel[item.status]}</td>
-                <td>{item.candidateCount ?? 0}</td>
-                <td onClick={(event) => event.stopPropagation()}>
-                  {canWrite && item.status === 'inscriptions' && (
-                    <Button size="sm" onClick={() => setStatus(item.id, 'fermee')}>{__snaT('Fermer les inscriptions')}</Button>
-                  )}
-                  {canWrite && item.status === 'fermee' && (
-                    <>
-                      <Button size="sm" onClick={() => setStatus(item.id, 'inscriptions')}>{__snaT('Rouvrir les inscriptions')}</Button>
-                      <Button size="sm" variant="primary" onClick={() => setStatus(item.id, 'publiee')}>{__snaT('Publier les résultats')}</Button>
-                    </>
-                  )}
-                  {canWrite && item.status === 'publiee' && (
-                    <Button size="sm" variant="danger" onClick={() => setStatus(item.id, 'fermee')}>{__snaT('Retirer la publication')}</Button>
-                  )}
-                </td>
+      <div className="ne-block">
+        <h3>{__snaT('Sessions')}</h3>
+        <div className="table-wrap">
+          <table className="table ne-table">
+            <thead>
+              <tr>
+                <th>{__snaT('Pays')}</th>
+                <th>{__snaT('Examen')}</th>
+                <th>{__snaT('Année')}</th>
+                <th>{__snaT('Disponibilité')}</th>
+                <th>{__snaT('Statut')}</th>
+                <th>{__snaT('Candidats')}</th>
+                <th>{__snaT('Actions')}</th>
               </tr>
-            ))}
-          </tbody>
-        </table>
+            </thead>
+            <tbody>
+              {(sessions.data?.sessions ?? []).map((item) => (
+                <tr key={item.id} className={item.id === selected ? 'is-selected' : undefined} onClick={() => { setSelected(item.id); setScores({}); setChecked({}); setFilter(''); }}>
+                  <td data-label={__snaT('Pays')}>{item.countryName}</td>
+                  <td data-label={__snaT('Examen')}>{item.examName}</td>
+                  <td data-label={__snaT('Année')}>{item.examYear}</td>
+                  <td data-label={__snaT('Disponibilité')}>
+                    <span className={`badge badge-${item.availability === 'active' ? 'success' : item.availability === 'attente' ? 'warning' : 'neutral'}`}>{availabilityLabel[item.availability] ?? item.availability}</span>
+                  </td>
+                  <td data-label={__snaT('Statut')}>{statusLabel[item.status]}</td>
+                  <td data-label={__snaT('Candidats')}>{item.candidateCount ?? 0}</td>
+                  <td data-label={__snaT('Actions')} className="ne-actions" onClick={(event) => event.stopPropagation()}>
+                    {canWrite && item.status === 'inscriptions' && (
+                      <Button size="sm" onClick={() => setStatus(item.id, 'fermee')}>{__snaT('Fermer les inscriptions')}</Button>
+                    )}
+                    {canWrite && item.status === 'fermee' && (
+                      <>
+                        <Button size="sm" onClick={() => setStatus(item.id, 'inscriptions')}>{__snaT('Rouvrir les inscriptions')}</Button>
+                        <Button size="sm" variant="primary" onClick={() => setStatus(item.id, 'publiee')}>{__snaT('Publier les résultats')}</Button>
+                      </>
+                    )}
+                    {canWrite && item.status === 'publiee' && (
+                      <Button size="sm" variant="danger" onClick={() => setStatus(item.id, 'fermee')}>{__snaT('Retirer la publication')}</Button>
+                    )}
+                  </td>
+                </tr>
+              ))}
+              {!sessions.data?.sessions.length && !sessions.isLoading && (
+                <tr><td colSpan={7} className="muted">{__snaT('Aucune session pour le moment.')}</td></tr>
+              )}
+            </tbody>
+          </table>
+        </div>
       </div>
 
       {session && (
-        <div className="stack-16">
-          <h3>{session.examName} {session.examYear} · {session.countryName}</h3>
+        <>
+          <div className="ne-block">
+            <h3>{session.examName} {session.examYear} · {session.countryName}</h3>
 
-          {canWrite && session.status === 'inscriptions' && (
-            <div className="grid-form">
-              <Field label={__snaT('Établissement')} htmlFor="ne-school">
-                <Select id="ne-school" value={schoolId} onChange={(event) => setSchoolId(event.target.value)}>
-                  <option value="">{__snaT('Choisir un établissement')}</option>
-                  {(tenants.data?.items ?? []).map((tenant) => <option key={tenant.id} value={tenant.id}>{tenant.name}</option>)}
-                </Select>
-              </Field>
-              <Field label={__snaT('Matricule de l’élève')} htmlFor="ne-matricule">
-                <Input id="ne-matricule" value={matricule} onChange={(event) => setMatricule(event.target.value)} />
-              </Field>
-              <Button loading={act.isPending} disabled={!schoolId || !matricule.trim()} onClick={addCandidate}>{__snaT('Inscrire le candidat')}</Button>
+            {canWrite && (
+              <div className="ne-availability">
+                <p className="ne-label">{__snaT('Disponibilité sur la page publique')}</p>
+                <div className="ne-buttons" role="group" aria-label={__snaT('Disponibilité sur la page publique')}>
+                  <Button size="sm" variant={session.availability === 'active' ? 'primary' : 'secondary'} disabled={act.isPending} onClick={() => setAvailability(session.id, 'active')}>{__snaT('Activer')}</Button>
+                  <Button size="sm" variant={session.availability === 'attente' ? 'primary' : 'secondary'} disabled={act.isPending} onClick={() => setAvailability(session.id, 'attente')}>{__snaT('Mettre en attente')}</Button>
+                  <Button size="sm" variant={session.availability === 'desactivee' ? 'danger' : 'secondary'} disabled={act.isPending} onClick={() => setAvailability(session.id, 'desactivee')}>{__snaT('Désactiver')}</Button>
+                </div>
+                <p className="small muted">
+                  {session.availability === 'active' && __snaT('Active : l’examen est visible et les résultats se consultent dès leur publication.')}
+                  {session.availability === 'attente' && __snaT('En attente : l’examen est annoncé, mais aucun résultat ne peut être consulté.')}
+                  {session.availability === 'desactivee' && __snaT('Désactivée : l’examen n’apparaît pas sur la page publique.')}
+                </p>
+              </div>
+            )}
+          </div>
+
+          {canWrite && (
+            <div className="ne-block">
+              <h3>{__snaT('Inscrire des élèves')}</h3>
+              {session.status !== 'inscriptions' ? (
+                <p className="muted">{__snaT('Les inscriptions de cette session sont fermées. Rouvrez-les pour inscrire des élèves.')}</p>
+              ) : (
+                <>
+                  <p className="small muted">{__snaT('Choisissez un établissement : ses niveaux et ses élèves actifs s’affichent. Cochez les élèves qui passent cet examen, puis inscrivez la sélection.')}</p>
+                  <div className="grid-form">
+                    <Field label={__snaT('Établissement')} htmlFor="ne-school">
+                      <Select id="ne-school" value={schoolId} onChange={(event) => { setSchoolId(event.target.value); setChecked({}); }}>
+                        <option value="">{__snaT('Choisir un établissement')}</option>
+                        {(tenants.data?.items ?? []).map((tenant) => <option key={tenant.id} value={tenant.id}>{tenant.name}</option>)}
+                      </Select>
+                    </Field>
+                  </div>
+
+                  {schoolId && levels.isLoading && <p className="muted">{__snaT('Chargement des niveaux…')}</p>}
+                  {schoolId && levels.isError && <div className="alert alert-error" role="alert">{__snaT('Niveaux indisponibles pour cet établissement.')}</div>}
+
+                  {schoolId && levels.data && (
+                    <div className="ne-levels">
+                      <p className="small muted">
+                        {levels.data.school.name} · {studentsCount} {__snaT('élève(s) actif(s)')} · {levelGroups.length} {__snaT('niveau(x)')}
+                      </p>
+                      {!levelGroups.length && <p className="muted">{__snaT('Aucun élève actif dans cet établissement.')}</p>}
+                      {levelGroups.map((group) => {
+                        const eligible = group.students.filter((student) => !student.candidateCode);
+                        const registeredCount = group.students.length - eligible.length;
+                        const allChecked = eligible.length > 0 && eligible.every((student) => checked[student.id]);
+                        return (
+                          <details key={group.level} className="ne-level" open>
+                            <summary>
+                              <span className="ne-level-name">{group.level}</span>
+                              <span className="badge badge-neutral">{group.students.length} {__snaT('élève(s)')}</span>
+                              {registeredCount > 0 && <span className="badge badge-success">{registeredCount} {__snaT('inscrit(s)')}</span>}
+                            </summary>
+                            <div className="ne-level-actions">
+                              <Button size="sm" disabled={!eligible.length || act.isPending} onClick={() => toggleLevel(group.students, !allChecked)}>
+                                {allChecked ? __snaT('Tout désélectionner') : __snaT('Tout sélectionner')}
+                              </Button>
+                            </div>
+                            <ul className="ne-students">
+                              {group.students.map((student) => {
+                                const registered = Boolean(student.candidateCode);
+                                return (
+                                  <li key={student.id}>
+                                    <label className={`ne-student${registered ? ' is-registered' : ''}`}>
+                                      <input
+                                        type="checkbox"
+                                        disabled={registered || act.isPending}
+                                        checked={registered || Boolean(checked[student.id])}
+                                        onChange={() => toggleStudent(student.id)}
+                                      />
+                                      <span className="ne-student-name">
+                                        {student.name}
+                                        <span className="muted small">{student.matricule}{student.className ? ` · ${student.className}` : ''}</span>
+                                      </span>
+                                      {registered && <code className="ne-code">{student.candidateCode}</code>}
+                                    </label>
+                                  </li>
+                                );
+                              })}
+                            </ul>
+                          </details>
+                        );
+                      })}
+
+                      {levelGroups.length > 0 && (
+                        <div className="ne-register-bar">
+                          <span className="muted">{selectedIds.length} {__snaT('élève(s) sélectionné(s)')}</span>
+                          <Button variant="primary" loading={act.isPending} disabled={!selectedIds.length} onClick={registerSelected}>
+                            {__snaT('Inscrire la sélection')}
+                          </Button>
+                        </div>
+                      )}
+                    </div>
+                  )}
+
+                  <details className="ne-matricule">
+                    <summary>{__snaT('Inscrire un élève par matricule')}</summary>
+                    <div className="grid-form">
+                      <Field label={__snaT('Matricule de l’élève')} htmlFor="ne-matricule">
+                        <Input id="ne-matricule" value={matricule} onChange={(event) => setMatricule(event.target.value)} />
+                      </Field>
+                      <Button loading={act.isPending} disabled={!schoolId || !matricule.trim()} onClick={addCandidate}>{__snaT('Inscrire le candidat')}</Button>
+                    </div>
+                  </details>
+                </>
+              )}
             </div>
           )}
 
-          <div className="table-wrap">
-            <table className="table">
-              <thead>
-                <tr>
-                  <th>{__snaT('Code candidat')}</th>
-                  <th>{__snaT('Élève')}</th>
-                  <th>{__snaT('Établissement')}</th>
-                  <th>{__snaT('Moyenne sur 20')}</th>
-                  <th>{__snaT('Décision')}</th>
-                  <th>{__snaT('Actions')}</th>
-                </tr>
-              </thead>
-              <tbody>
-                {rows.map((row) => (
-                  <tr key={row.id}>
-                    <td><code>{row.candidateCode}</code></td>
-                    <td>{row.studentName}<div className="muted small">{row.matricule}{row.className ? ` · ${row.className}` : ''}</div></td>
-                    <td>{row.schoolName ?? '—'}</td>
-                    <td>
-                      <Input
-                        type="number" min={0} max={20} step={0.01} disabled={!canGrade || locked}
-                        aria-label={__snaT('Moyenne de l’élève')}
-                        value={scores[row.id] ?? (row.average !== null ? String(row.average) : '')}
-                        onChange={(event) => setScores({ ...scores, [row.id]: event.target.value })}
-                      />
-                    </td>
-                    <td>{row.decision === 'admis' ? __snaT('Admis') : row.decision === 'ajourne' ? __snaT('Ajourné') : '—'}</td>
-                    <td>
-                      {canWrite && session.status === 'inscriptions' && (
-                        <Button size="sm" variant="danger" onClick={() => removeCandidate(row.id)}>{__snaT('Retirer')}</Button>
-                      )}
-                    </td>
-                  </tr>
-                ))}
-                {!rows.length && (
-                  <tr><td colSpan={6} className="muted">{__snaT('Aucun candidat inscrit pour le moment.')}</td></tr>
-                )}
-              </tbody>
-            </table>
-          </div>
+          <div className="ne-block">
+            <h3>{__snaT('Candidats et résultats')}</h3>
+            <div className="ne-toolbar">
+              <Input aria-label={__snaT('Rechercher un candidat')} placeholder={__snaT('Rechercher un candidat')} value={filter} onChange={(event) => setFilter(event.target.value)} />
+              <span className="muted small">{graded} / {rows.length} {__snaT('moyennes saisies')}</span>
+            </div>
 
-          {canGrade && !locked && rows.length > 0 && (
-            <Button variant="primary" loading={act.isPending} onClick={saveResults}>{__snaT('Enregistrer les moyennes')}</Button>
-          )}
-          {locked && <p className="muted">{__snaT('Les résultats sont publiés. Retirez la publication pour les modifier.')}</p>}
-        </div>
+            <div className="table-wrap">
+              <table className="table ne-table">
+                <thead>
+                  <tr>
+                    <th>{__snaT('Code candidat')}</th>
+                    <th>{__snaT('Élève')}</th>
+                    <th>{__snaT('Établissement')}</th>
+                    <th>{__snaT('Moyenne sur 20')}</th>
+                    <th>{__snaT('Décision')}</th>
+                    <th>{__snaT('Actions')}</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {visibleRows.map((row) => (
+                    <tr key={row.id}>
+                      <td data-label={__snaT('Code candidat')}><code>{row.candidateCode}</code></td>
+                      <td data-label={__snaT('Élève')}>{row.studentName}<div className="muted small">{row.matricule}{row.className ? ` · ${row.className}` : ''}</div></td>
+                      <td data-label={__snaT('Établissement')}>{row.schoolName ?? '—'}</td>
+                      <td data-label={__snaT('Moyenne sur 20')}>
+                        <Input
+                          type="number" min={0} max={20} step={0.01} disabled={!canGrade || locked}
+                          aria-label={__snaT('Moyenne de l’élève')}
+                          value={scores[row.id] ?? (row.average !== null ? String(row.average) : '')}
+                          onChange={(event) => setScores({ ...scores, [row.id]: event.target.value })}
+                        />
+                      </td>
+                      <td data-label={__snaT('Décision')}>{row.decision === 'admis' ? __snaT('Admis') : row.decision === 'ajourne' ? __snaT('Ajourné') : '—'}</td>
+                      <td data-label={__snaT('Actions')} className="ne-actions">
+                        {canWrite && session.status === 'inscriptions' && (
+                          <Button size="sm" variant="danger" onClick={() => removeCandidate(row.id)}>{__snaT('Retirer')}</Button>
+                        )}
+                      </td>
+                    </tr>
+                  ))}
+                  {!visibleRows.length && (
+                    <tr><td colSpan={6} className="muted">{rows.length ? __snaT('Aucun candidat ne correspond à la recherche.') : __snaT('Aucun candidat inscrit pour le moment.')}</td></tr>
+                  )}
+                </tbody>
+              </table>
+            </div>
+
+            {canGrade && !locked && rows.length > 0 && (
+              <div>
+                <Button variant="primary" loading={act.isPending} onClick={saveResults}>{__snaT('Enregistrer les moyennes')}</Button>
+              </div>
+            )}
+            {locked && <p className="muted">{__snaT('Les résultats sont publiés. Retirez la publication pour les modifier.')}</p>}
+          </div>
+        </>
       )}
     </section>
   );

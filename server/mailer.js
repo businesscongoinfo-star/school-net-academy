@@ -468,6 +468,34 @@ async function resendDomainStatus(apiKey, domain) {
  * cache dix minutes; les statuts Resend positifs durent dix minutes et les
  * statuts absents ou en attente trente secondes.
  */
+/**
+ * Authentification du domaine d'expédition (SPF et DMARC), lue dans le DNS.
+ * Sans SPF, ni DMARC aligné, Gmail et Outlook classent les messages en spam :
+ * le contrôle vaut pour tous les fournisseurs qui envoient au nom du domaine.
+ */
+const authChecks = new Map();
+async function dnsAuthStatus(domain) {
+  const cached = authChecks.get(domain);
+  if (cached && Date.now() - cached.at < DIAG_CACHE_MS) return cached.value;
+  const dns = await import('node:dns/promises');
+  const records = async (name) => {
+    try {
+      return ((await withTimeout(dns.resolveTxt(name), 2500)) ?? []).map((chunks) => chunks.join(''));
+    } catch (error) {
+      // Absence d'enregistrement = false ; panne réseau = inconnu (null).
+      return error?.code === 'ENODATA' || error?.code === 'ENOTFOUND' ? [] : null;
+    }
+  };
+  const spfRecords = await records(domain);
+  const dmarcRecords = await records(`_dmarc.${domain}`);
+  const spf = spfRecords === null ? null : spfRecords.some((r) => /^v=spf1\b/i.test(r));
+  const dmarcLine = dmarcRecords === null ? null : dmarcRecords.find((r) => /^v=DMARC1\b/i.test(r)) ?? null;
+  const dmarc = dmarcRecords === null ? null : dmarcLine ? (dmarcLine.match(/\bp=(\w+)/i)?.[1] ?? 'none').toLowerCase() : false;
+  const value = { spf, dmarc };
+  authChecks.set(domain, { at: Date.now(), value });
+  return value;
+}
+
 export async function senderDiagnostics() {
   const config = mailConfig();
   const match = String(config.from ?? '').match(/@([^>\s]+)/);
@@ -486,13 +514,15 @@ export async function senderDiagnostics() {
   if (config.provider === 'relay') {
     return { ...base, exists: null, verified: null, providerStatus: null, records: [], relay: true };
   }
-  // Brevo : seule compte la confirmation de l'adresse d'expédition, pas le DNS
-  // du domaine — un simple Gmail confirmé suffit.
-  if (config.provider === 'brevo') {
-    return { ...base, exists: null, verified: null, providerStatus: null, records: [], brevo: true };
-  }
   if (!domain || base.resendDev || base.localhost) {
     return { ...base, exists: null, verified: null, providerStatus: null, records: [] };
+  }
+  const auth = await dnsAuthStatus(domain);
+  // Brevo : seule compte la confirmation de l'adresse d'expédition, pas le DNS
+  // du domaine — un simple Gmail confirmé suffit à l'envoi, mais SPF et DMARC
+  // restent nécessaires pour la boîte de réception.
+  if (config.provider === 'brevo') {
+    return { ...base, ...auth, exists: null, verified: null, providerStatus: null, records: [], brevo: true };
   }
   const cached = domainChecks.get(domain);
   let value;
@@ -503,14 +533,23 @@ export async function senderDiagnostics() {
     let mx = [];
     try {
       const dns = await import('node:dns/promises');
-      mx = (await withTimeout(dns.resolveMx(domain), 2500)) ?? [];
+      // L'absence de MX (ENODATA) est normale : elle ne doit pas interrompre le test des autres enregistrements.
+      mx = await withTimeout(dns.resolveMx(domain), 2500).catch(() => []);
+      mx = mx ?? [];
       if (mx.length) exists = true;
       else {
-        const [a, txt] = await Promise.all([
+        // allSettled : l'absence d'un enregistrement TXT (ENODATA) ne doit pas
+        // faire conclure à l'absence du domaine, qui peut n'avoir qu'un A.
+        const [a, txt] = await Promise.allSettled([
           withTimeout(dns.resolve4(domain), 2500),
           withTimeout(dns.resolveTxt(domain), 2500),
         ]);
-        exists = Boolean((a && a.length) || (txt && txt.length));
+        const found = [a, txt].some((r) => r.status === 'fulfilled' && r.value?.length);
+        if (found) exists = true;
+        else {
+          const codes = [a, txt].map((r) => (r.status === 'rejected' ? r.reason?.code : 'ok'));
+          exists = codes.every((code) => code === 'ENODATA' || code === 'ENOTFOUND') ? false : null;
+        }
       }
     } catch (error) {
       // NXDOMAIN = le domaine n'existe pas ; toute autre erreur = doute (réseau).
@@ -529,6 +568,7 @@ export async function senderDiagnostics() {
   return {
     ...base,
     ...value,
+    ...auth,
     verified: resend.verified ?? null,
     providerStatus: resend.status ?? null,
     records: resend.records ?? [],
@@ -544,10 +584,22 @@ export async function senderDiagnostics() {
  * envoi refusé.
  */
 export function senderAdvice(sender) {
-  // Un relais SMTP (Gmail, Brevo, Mailjet) accepte un expéditeur sans domaine
-  // vérifié : le verdict DNS/Resend ne le concerne pas.
-  if (['smtp', 'relay', 'brevo'].includes(String(sender?.provider ?? ''))) return '';
   const domain = sender?.domain ?? '';
+  // Un relais (Apps Script) envoie depuis son propre compte : le DNS du domaine affiché ne le concerne pas.
+  if (sender?.relay) return '';
+  // SMTP et Brevo acceptent un expéditeur confirmé, mais la boîte de réception exige SPF et DMARC.
+  if (['smtp', 'brevo'].includes(String(sender?.provider ?? '')) && domain) {
+    if (sender?.spf === false) {
+      return `Le domaine « ${domain} » ne publie pas d’enregistrement SPF : les messages risquent d’arriver en spam. `
+        + 'Ajoutez dans le DNS l’enregistrement SPF et les enregistrements DKIM indiqués par votre fournisseur d’envoi.';
+    }
+    if (sender?.dmarc === false) {
+      return `Le domaine « ${domain} » n’a pas de politique DMARC : ajoutez un enregistrement TXT _dmarc.${domain} `
+        + '(par exemple « v=DMARC1; p=none; rua=mailto:… ») pour améliorer l’arrivée en boîte de réception.';
+    }
+    return '';
+  }
+  if (['smtp', 'relay', 'brevo'].includes(String(sender?.provider ?? ''))) return '';
   if (sender?.resendDev) {
     return "L’adresse `@resend.dev` est réservée aux tests et limitée à la boîte du propriétaire de la clé; "
       + 'elle est écartée des envois aux destinataires. Configurez un domaine vérifié ou un expéditeur de secours autorisé.';

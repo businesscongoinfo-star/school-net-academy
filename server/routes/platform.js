@@ -66,7 +66,7 @@ import {
   priceDisplayMap, priceDisplayOf, priceVisibleOn, setPlanPriceDisplay, PRICE_STATES,
 } from '../planPublication.js';
 import {
-  addonById, addonView, activeAddonModules, offerServiceExtras, tenantServiceAddons, todayIso,
+  addonById, addonView, activeAddonModules, offerServiceExtras, offerRemovedChannels, offerChannelRemoved, tenantServiceAddons, todayIso,
 } from '../serviceAddons.js';
 import {
   TENANT_FEATURES, tenantFeatureControlsForTenant, tenantFeatureByCode,
@@ -4221,7 +4221,11 @@ router.get('/service-offers', requirePlatform('manager', 'finance', 'closer', 'o
     offers: [...standard, ...custom].map((offer) => {
       const baseModules = offerBaseModules(offer.id) ?? [];
       const extraModules = offerServiceExtras(offer.id);
-      return { ...offer, baseModules, extraModules, modules: [...new Set([...baseModules, ...extraModules])] };
+      const removedChannels = offerRemovedChannels(offer.id);
+      return {
+        ...offer, baseModules, extraModules, removedChannels,
+        modules: [...new Set([...baseModules, ...extraModules])],
+      };
     }),
     modules: MODULES.map((module) => ({ code: module.code, label: module.label })),
   });
@@ -4255,6 +4259,31 @@ router.put('/service-offers/:planId', requirePlatform(...SERVICE_OFFER_ROLES), a
     await persistNow();
   }
   res.json({ planId, extraModules: offerServiceExtras(planId) });
+}));
+
+// Retrait du SMS d'une offre : même prix, les abonnés de l'offre ne reçoivent plus de SMS.
+// Réservé au super administrateur (propriétaire), motif obligatoire.
+router.put('/service-offers/:planId/channels/sms', requirePlatform('owner'), asyncHandler(async (req, res) => {
+  const planId = req.params.planId;
+  if (offerBaseModules(planId) === null) throw notFound('Offre introuvable.');
+  const data = parseBody(z.object({
+    removed: z.boolean(),
+    reason: z.string().trim().min(5, 'Indiquez le motif de la modification (5 caractères minimum).').max(300),
+  }), req.body);
+  const before = offerChannelRemoved(planId, 'sms');
+  if (data.removed) {
+    run(`INSERT INTO plan_channel_removals (plan_id, channel, reason, removed_by, removed_at)
+         VALUES (?, 'sms', ?, ?, ?) ON CONFLICT(plan_id, channel) DO UPDATE SET reason = excluded.reason,
+         removed_by = excluded.removed_by, removed_at = excluded.removed_at`, planId, data.reason, req.user.id, now());
+  } else {
+    run('DELETE FROM plan_channel_removals WHERE plan_id = ? AND channel = ?', planId, 'sms');
+  }
+  recordAudit({
+    req, action: data.removed ? 'offre.sms_retire' : 'offre.sms_remis', entity: 'subscription_plan', entityId: planId,
+    before: { sms: before }, after: { sms: data.removed, motif: data.reason },
+  });
+  await persistNow();
+  res.json({ planId, removedChannels: offerRemovedChannels(planId) });
 }));
 
 router.get('/tenants/:id/service-addons', requirePlatform(...PRICING_ROLES), asyncHandler(async (req, res) => {

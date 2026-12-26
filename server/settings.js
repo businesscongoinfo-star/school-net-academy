@@ -72,7 +72,7 @@ function redact(value) {
  * seul, ou une adresse sans domaine) est refusée : Resend et les serveurs SMTP
  * rejettent alors le message, ce qui rendait « mot de passe oublié » muet.
  */
-export function normalizeSender(value, fallback = 'School Net Academy <no-reply@school-net-academy.com>') {
+export function normalizeSender(value, fallback = 'School Net Academy <no-reply@schoolnetacademy.com>') {
   const raw = String(value ?? '').trim();
   const email = (raw.match(/[^\s<>@,;]+@[^\s<>@,;]+\.[^\s<>@,;]+/) ?? [])[0] ?? '';
   if (!email) return { from: fallback, valid: false, address: (fallback.match(/<([^>]+)>/) ?? [])[1] ?? fallback };
@@ -100,7 +100,7 @@ export function normalizeSmtpPassword(value) {
  */
 export function mailConfig() {
   const stored = getSetting('mail', {}) || {};
-  const rawFrom = process.env.MAIL_FROM || stored.from || 'School Net Academy <no-reply@school-net-academy.com>';
+  const rawFrom = process.env.MAIL_FROM || stored.from || 'School Net Academy <no-reply@schoolnetacademy.com>';
   const sender = normalizeSender(rawFrom);
   const fallbackRaw = process.env.MAIL_FALLBACK_FROM || stored.fallbackFrom || '';
   const parsedFallback = fallbackRaw ? normalizeSender(fallbackRaw, '') : null;

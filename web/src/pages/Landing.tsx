@@ -35,6 +35,8 @@ type PublicCatalogPlan = {
 
 const NAV = [
   { label: 'Écoles & universités', href: '/ecoles', translationIndex: 1 },
+  // Hors traduction de la barre : libellé français repris tel quel.
+  { label: 'Examens nationaux', href: '/examens', translationIndex: -1 },
   { label: 'Fonctionnalités', href: '#fonctionnalites', translationIndex: 2 },
   { label: 'Modules', href: '#modules', translationIndex: 3 },
   { label: 'Tarifs', href: '#tarifs', translationIndex: 6 },

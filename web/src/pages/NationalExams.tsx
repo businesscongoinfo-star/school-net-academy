@@ -7,7 +7,14 @@ import { Button, Field, Input, Select } from '../components/ui';
 import { Logo } from '../components/logo';
 import { translate as translateStaticUI, useLanguage as useLanguageForStaticUI } from '../lib/language';
 
-type Session = { id: string; examName: string; examYear: number };
+type Session = {
+  id: string;
+  examName: string;
+  examYear: number;
+  availability: 'active' | 'attente' | 'desactivee';
+  published: boolean;
+  consultable: boolean;
+};
 type Result = {
   candidateCode: string;
   candidateName: string;
@@ -21,8 +28,9 @@ type Result = {
 };
 
 /**
- * Page publique des résultats d'examens nationaux : on choisit son pays, son
- * examen, puis on consulte son résultat avec son code candidat et son matricule.
+ * Page publique des examens nationaux : choix du pays, puis de l'examen. Seuls
+ * les examens activés et publiés permettent la consultation, avec le code
+ * candidat et le matricule de l'élève.
  */
 export function NationalExams() {
   const language = useLanguageForStaticUI();
@@ -41,13 +49,22 @@ export function NationalExams() {
   });
 
   const found = sessions.data?.sessions ?? [];
-  const canSubmit = Boolean(sessionId && code.trim() && matricule.trim());
+  const current = found.find((item) => item.id === sessionId) ?? null;
+  const canSubmit = Boolean(current?.consultable && code.trim() && matricule.trim());
+  const availabilityText = (item: Session) => {
+    if (item.consultable) return __snaT('résultats disponibles');
+    if (item.availability === 'active') return __snaT('résultats bientôt publiés');
+    return __snaT('en attente');
+  };
 
   return (
     <main className="public-page" style={{ maxWidth: 720, margin: '0 auto', padding: '24px 16px' }}>
-      <header style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12 }}>
+      <header style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
         <Link to="/" aria-label={__snaT('Accueil')}><Logo /></Link>
-        <Link to="/ecoles">{__snaT('Établissements')}</Link>
+        <nav className="row gap-10" aria-label={__snaT('Navigation')} style={{ flexWrap: 'wrap' }}>
+          <Link to="/ecoles">{__snaT('Écoles & universités')}</Link>
+          <Link to="/examens" aria-current="page">{__snaT('Examens nationaux')}</Link>
+        </nav>
       </header>
       <h1 style={{ marginTop: 24 }}>{__snaT('Résultats des examens nationaux')}</h1>
       <p className="muted">{__snaT('Choisissez votre pays et l’examen, puis saisissez votre code candidat et le matricule de l’élève.')}</p>
@@ -58,20 +75,32 @@ export function NationalExams() {
             {COUNTRIES.map((item) => <option key={item.code} value={item.code}>{item.name}</option>)}
           </Select>
         </Field>
-        <Field label={__snaT('Examen')} htmlFor="ene-session">
+        <Field label={__snaT('Examen')} htmlFor="ene-session" hint={current && !current.consultable ? availabilityText(current) : undefined}>
           <Select id="ene-session" value={sessionId} onChange={(event) => { setSessionId(event.target.value); lookup.reset(); }} disabled={!found.length}>
-            <option value="">{found.length ? __snaT('Choisir un examen') : __snaT('Aucun examen publié pour ce pays')}</option>
-            {found.map((item) => <option key={item.id} value={item.id}>{item.examName} {item.examYear}</option>)}
+            <option value="">{found.length ? __snaT('Choisir un examen') : __snaT('Aucun examen disponible pour ce pays')}</option>
+            {found.map((item) => (
+              <option key={item.id} value={item.id}>{item.examName} {item.examYear} — {availabilityText(item)}</option>
+            ))}
           </Select>
         </Field>
-        <Field label={__snaT('Code candidat')} htmlFor="ene-code">
-          <Input id="ene-code" value={code} autoComplete="off" onChange={(event) => setCode(event.target.value)} />
-        </Field>
-        <Field label={__snaT('Matricule de l’élève')} htmlFor="ene-matricule">
-          <Input id="ene-matricule" value={matricule} autoComplete="off" onChange={(event) => setMatricule(event.target.value)} />
-        </Field>
-        <Button variant="primary" loading={lookup.isPending} disabled={!canSubmit} onClick={() => lookup.mutate()}>{__snaT('Consulter mon résultat')}</Button>
+        {current?.consultable && (
+          <>
+            <Field label={__snaT('Code candidat')} htmlFor="ene-code">
+              <Input id="ene-code" value={code} autoComplete="off" onChange={(event) => setCode(event.target.value)} />
+            </Field>
+            <Field label={__snaT('Matricule de l’élève')} htmlFor="ene-matricule">
+              <Input id="ene-matricule" value={matricule} autoComplete="off" onChange={(event) => setMatricule(event.target.value)} />
+            </Field>
+            <Button variant="primary" loading={lookup.isPending} disabled={!canSubmit} onClick={() => lookup.mutate()}>{__snaT('Consulter mon résultat')}</Button>
+          </>
+        )}
       </div>
+
+      {current && !current.consultable && (
+        <p className="muted" role="status" style={{ marginTop: 16 }}>
+          {__snaT('Les résultats de cet examen ne sont pas encore disponibles. Ils seront publiés par l’administration.')}
+        </p>
+      )}
 
       {lookup.isError && (
         <div className="alert alert-error" role="alert" style={{ marginTop: 16 }}>

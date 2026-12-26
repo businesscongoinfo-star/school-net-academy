@@ -7296,3 +7296,58 @@ kbd {
 .grid-form { display: grid; gap: 12px; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); align-items: end; margin: 14px 0; }
 .grid-form > .btn { justify-self: start; }
 .stack-16 { display: grid; gap: 16px; margin-top: 16px; }
+
+/* Examens nationaux (super-administration) : panneau, sessions, niveaux et élèves. */
+.ne-panel { display: grid; gap: 18px; min-width: 0; }
+.ne-panel .ne-head h2 { margin: 0 0 6px; }
+.ne-panel .ne-head p { margin: 0; max-width: 70ch; }
+.ne-block { display: grid; gap: 12px; min-width: 0; padding-top: 16px; border-top: 1px solid var(--line, #e5e7eb); }
+.ne-block > h3 { margin: 0; }
+.ne-label { margin: 0; font-weight: 600; }
+.ne-panel .grid-form { margin: 0; grid-template-columns: repeat(auto-fit, minmax(min(100%, 200px), 1fr)); }
+.ne-buttons, .ne-actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.ne-availability { display: grid; gap: 8px; }
+.ne-toolbar { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
+.ne-toolbar .input { flex: 1 1 220px; max-width: 360px; min-width: 0; }
+
+.ne-levels { display: grid; gap: 10px; min-width: 0; }
+.ne-level { border: 1px solid var(--line, #e5e7eb); border-radius: 12px; background: #fff; overflow: hidden; }
+.ne-level > summary { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; padding: 12px 14px; cursor: pointer; list-style: none; font-weight: 600; }
+.ne-level > summary::-webkit-details-marker { display: none; }
+.ne-level > summary::after { content: '▾'; margin-left: auto; color: #6b7c8a; transition: transform .15s ease; }
+.ne-level:not([open]) > summary::after { transform: rotate(-90deg); }
+.ne-level-name { font-size: 15px; }
+.ne-level-actions { padding: 0 14px 10px; }
+.ne-students { list-style: none; margin: 0; padding: 0; border-top: 1px solid var(--line, #e5e7eb); }
+.ne-students li + li { border-top: 1px solid #eef2f5; }
+.ne-student { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 12px; align-items: center; padding: 10px 14px; min-height: 48px; cursor: pointer; }
+.ne-student input[type='checkbox'] { width: 18px; height: 18px; margin: 0; }
+.ne-student.is-registered { opacity: .75; cursor: default; }
+.ne-student-name { display: grid; gap: 2px; min-width: 0; overflow-wrap: anywhere; }
+.ne-code { font-size: 12px; white-space: nowrap; }
+.ne-register-bar {
+  position: sticky; bottom: 0; z-index: 2; display: flex; flex-wrap: wrap; gap: 10px; align-items: center; justify-content: space-between;
+  padding: 12px 14px; border-radius: 12px; background: #f4faf8; border: 1px solid #cfe7df;
+}
+.ne-matricule { border: 1px solid var(--line, #e5e7eb); border-radius: 12px; padding: 10px 14px; }
+.ne-matricule > summary { cursor: pointer; font-weight: 600; }
+
+@media (max-width: 720px) {
+  .ne-panel { padding: 16px; gap: 14px; }
+  .ne-panel .grid-form { grid-template-columns: minmax(0, 1fr); }
+  .ne-panel .grid-form > .btn { justify-self: stretch; width: 100%; justify-content: center; }
+  .ne-panel .btn { min-height: 44px; }
+  .ne-toolbar .input { max-width: none; }
+  .ne-register-bar { flex-direction: column; align-items: stretch; }
+  .ne-register-bar .btn { width: 100%; justify-content: center; }
+  /* Tableaux en cartes : chaque ligne devient un bloc libellé. */
+  .ne-table thead { display: none; }
+  .ne-table, .ne-table tbody { display: block; width: 100%; }
+  .ne-table tr { display: grid; gap: 6px; padding: 12px 14px; border-bottom: 1px solid var(--line, #e5e7eb); }
+  .ne-table td { display: grid; grid-template-columns: minmax(96px, 36%) minmax(0, 1fr); gap: 10px; align-items: center; padding: 0; border: 0; min-width: 0; overflow-wrap: anywhere; }
+  .ne-table td::before { content: attr(data-label); color: #6b7c8a; font-size: 12px; font-weight: 600; }
+  .ne-table td.ne-actions { grid-template-columns: minmax(0, 1fr); }
+  .ne-table td.ne-actions::before { display: none; }
+  .ne-table td .input { width: 100%; }
+  .ne-table td[colspan] { display: block; }
+}

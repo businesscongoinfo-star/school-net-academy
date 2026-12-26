@@ -49,6 +49,9 @@ try {
   makeStudent('exam-s1', 'exam-a', 'BAC-A-001', 'Awa');
   makeStudent('exam-s2', 'exam-a', 'BAC-A-002', 'Brice');
   makeStudent('exam-s3', 'exam-b', 'BAC-B-001', 'Chantal');
+  run(`INSERT INTO classes (id, name, level, capacity, created_at, updated_at, school_id) VALUES ('exam-cl-a2', 'Première C', 'Première', 40, ?, ?, 'exam-a')`, ts, ts);
+  run(`INSERT INTO students (id, matricule, first_name, last_name, gender, class_id, status, student_type, created_at, updated_at, school_id)
+       VALUES ('exam-s4', 'BAC-A-003', 'Dorcas', 'Test', 'F', 'exam-cl-a2', 'actif', 'eleve', ?, ?, 'exam-a')`, ts, ts);
 
   const app = express();
   app.use(express.json());
@@ -106,6 +109,38 @@ try {
     assert.equal(ok.status, 201, JSON.stringify(ok.json));
   });
 
+  await checkAsync('levels of a school list its active students, sorted by level, with registrations', async () => {
+    const denied = await call('GET', '/api/national-exams/schools/exam-a/levels', 'adminA');
+    assert.equal(denied.status, 403);
+    const view = await call('GET', `/api/national-exams/schools/exam-a/levels?sessionId=${sessionId}`, 'manager');
+    assert.equal(view.status, 200, JSON.stringify(view.json));
+    assert.deepEqual(view.json.levels.map((group) => group.level), ['Terminale', 'Première']);
+    const awa = view.json.levels[0].students.find((student) => student.matricule === 'BAC-A-001');
+    assert.equal(awa.candidateCode, codeA1);
+    const dorcas = view.json.levels[1].students.find((student) => student.matricule === 'BAC-A-003');
+    assert.equal(dorcas.candidateCode, null);
+    const missing = await call('GET', '/api/national-exams/schools/unknown/levels', 'manager');
+    assert.equal(missing.status, 404);
+  });
+
+  await checkAsync('bulk registration from the levels list registers the selection only', async () => {
+    const denied = await call('POST', `/api/national-exams/sessions/${sessionId}/candidates/bulk`, 'adminA', { schoolId: 'exam-a', studentIds: ['exam-s4'] });
+    assert.equal(denied.status, 403);
+    const empty = await call('POST', `/api/national-exams/sessions/${sessionId}/candidates/bulk`, 'manager', { schoolId: 'exam-a', studentIds: [] });
+    assert.equal(empty.status, 400);
+    const done = await call('POST', `/api/national-exams/sessions/${sessionId}/candidates/bulk`, 'manager', {
+      schoolId: 'exam-a', studentIds: ['exam-s4', 'exam-s1', 'exam-s3', 'exam-s4'],
+    });
+    assert.equal(done.status, 201, JSON.stringify(done.json));
+    assert.equal(done.json.created.length, 1);
+    assert.match(done.json.created[0].candidateCode, /^EXCG27-\d{6}$/);
+    assert.equal(done.json.skipped.length, 2);
+    const reasons = done.json.skipped.map((entry) => entry.studentId).sort();
+    assert.deepEqual(reasons, ['exam-s1', 'exam-s3']);
+    const list = await call('GET', `/api/national-exams/sessions/${sessionId}/candidates`, 'manager');
+    assert.equal(list.json.candidates.filter((row) => row.matricule === 'BAC-A-003').length, 1);
+  });
+
   let codeA2;
   await checkAsync('results are entered by code, rejected for unknown codes, and decided against the passing average', async () => {
     const add = await call('POST', `/api/national-exams/sessions/${sessionId}/candidates`, 'adminA', { matricule: 'BAC-A-002' });
@@ -124,12 +159,15 @@ try {
     assert.equal(hidden.status, 404);
     assert.equal(hidden.json.error, 'Résultats indisponibles pour le moment.');
     const empty = await call('GET', '/api/public/national-exams/countries');
-    assert.equal(empty.json.countries.length, 0);
+    // Une session neuve est « en attente » : annoncée dans la liste, mais jamais consultable.
+    assert.equal(empty.json.countries.length, 1);
     const refused = await call('PATCH', `/api/national-exams/sessions/${sessionId}/status`, 'manager', { status: 'publiee' });
     assert.equal(refused.status, 200);
   });
 
   await checkAsync('publication shows the result to the right candidate only', async () => {
+    const activate = await call('PATCH', `/api/national-exams/sessions/${sessionId}/availability`, 'manager', { availability: 'active' });
+    assert.equal(activate.status, 200);
     const shown = await call('POST', '/api/public/national-exams/results', null, { sessionId, candidateCode: codeA1, matricule: 'BAC-A-001' });
     assert.equal(shown.status, 200, JSON.stringify(shown.json));
     assert.equal(shown.json.result.average, 13.5);
@@ -151,7 +189,7 @@ try {
     assert.equal(locked.status, 409);
     const list = await call('GET', `/api/national-exams/sessions/${sessionId}/candidates`, 'adminA');
     assert.equal(list.status, 200);
-    assert.equal(list.json.candidates.length, 2);
+    assert.equal(list.json.candidates.length, 3); // BAC-A-001, BAC-A-002 et BAC-A-003 (inscription groupée)
     assert.ok(list.json.candidates.every((row) => row.schoolId === 'exam-a'), 'pas de candidat d’un autre établissement');
     assert.equal(list.json.candidates.find((row) => row.candidateCode === codeA1).average, 13.5);
     const otherSchool = await call('DELETE', `/api/national-exams/sessions/${sessionId}/candidates/${list.json.candidates[0].id}`, 'adminB');
@@ -168,6 +206,31 @@ try {
     const other = await call('POST', '/api/national-exams/sessions', 'manager', { countryCode: 'BJ', examName: 'BEPC', examYear: 2027 });
     const emptyPublish = await call('PATCH', `/api/national-exams/sessions/${other.json.session.id}/status`, 'manager', { status: 'publiee' });
     assert.equal(emptyPublish.status, 409);
+  });
+
+  await checkAsync('availability controls what the public sees', async () => {
+    const off = await call('PATCH', `/api/national-exams/sessions/${sessionId}/availability`, 'manager', { availability: 'desactivee' });
+    assert.equal(off.status, 200);
+    const hiddenOff = await call('POST', '/api/public/national-exams/results', null, { sessionId, candidateCode: codeA1, matricule: 'BAC-A-001' });
+    assert.equal(hiddenOff.status, 404);
+    const listOff = await call('GET', '/api/public/national-exams/sessions?country=CG');
+    assert.equal(listOff.json.sessions.length, 0);
+
+    const wait = await call('PATCH', `/api/national-exams/sessions/${sessionId}/availability`, 'manager', { availability: 'attente' });
+    assert.equal(wait.status, 200);
+    const listWait = await call('GET', '/api/public/national-exams/sessions?country=CG');
+    assert.equal(listWait.json.sessions[0].consultable, false);
+    const hiddenWait = await call('POST', '/api/public/national-exams/results', null, { sessionId, candidateCode: codeA1, matricule: 'BAC-A-001' });
+    assert.equal(hiddenWait.status, 404);
+
+    const back = await call('PATCH', `/api/national-exams/sessions/${sessionId}/availability`, 'manager', { availability: 'active' });
+    assert.equal(back.status, 200);
+    const listBack = await call('GET', '/api/public/national-exams/sessions?country=CG');
+    assert.equal(listBack.json.sessions[0].consultable, false); // session retirée de la publication plus haut
+    const denied = await call('PATCH', `/api/national-exams/sessions/${sessionId}/availability`, 'support', { availability: 'desactivee' });
+    assert.equal(denied.status, 403);
+    const invalid = await call('PATCH', `/api/national-exams/sessions/${sessionId}/availability`, 'manager', { availability: 'peut-etre' });
+    assert.equal(invalid.status, 400);
   });
 
   await checkAsync('the candidate list keeps results for platform managers', async () => {

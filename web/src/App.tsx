@@ -150,6 +150,7 @@ const TITLES: Record<string, string> = {
   '/demo': 'Démonstration',
   '/rejoindre': 'Rejoindre mon établissement',
   '/ecoles': 'Écoles & universités',
+  '/examens': 'Examens nationaux',
   '/mot-de-passe-oublie': 'Mot de passe oublié',
   '/reinitialiser': 'Nouveau mot de passe',
   '/changer-mot-de-passe': 'Nouveau mot de passe',
