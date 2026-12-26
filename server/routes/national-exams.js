@@ -109,30 +109,44 @@ publicRouter.get('/sessions', asyncHandler(async (req, res) => {
   res.json({ sessions: rows.map(publicSessionPayload) });
 }));
 
-/** Résultat publié d'un candidat, ou null. Même règle pour la page publique et pour l'API partenaire. */
-export function publishedResultOf({ sessionId, candidateCode, matricule }) {
+/**
+ * Recherche publique d'un candidat (code candidat + matricule).
+ * Renvoie toujours l'identité de l'élève si l'examen est visible ; le résultat n'est joint
+ * qu'une fois la session publiée et consultable. Renvoie null si rien ne correspond.
+ */
+export function candidateLookupOf({ sessionId, candidateCode, matricule }) {
   const row = get(`SELECT c.candidate_code AS candidateCode, s.first_name AS firstName, s.last_name AS lastName,
-      t.name AS schoolName, sess.exam_name AS examName, sess.exam_year AS examYear, sess.country_name AS countryName,
+      t.name AS schoolName, cl.name AS className, sess.exam_name AS examName, sess.exam_year AS examYear, sess.country_name AS countryName,
       sess.passing_average AS passing, sess.status AS status, sess.availability AS availability, r.average AS average, r.decision AS decision
     FROM national_exam_candidates c
     JOIN national_exam_sessions sess ON sess.id = c.session_id
     JOIN students s ON s.id = c.student_id AND s.school_id = c.school_id
+    LEFT JOIN classes cl ON cl.id = s.class_id
     LEFT JOIN tenants t ON t.id = c.school_id
     LEFT JOIN national_exam_results r ON r.candidate_id = c.id
     WHERE c.session_id = ? AND c.candidate_code = ? AND s.matricule = ?`,
   sessionId, candidateCode.trim().toUpperCase(), matricule.trim());
-  if (!row || row.status !== PUBLISHED || row.availability !== AVAILABLE || row.average === null || row.average === undefined) return null;
-  return {
+  if (!row || row.availability === HIDDEN) return null;
+  const student = {
     candidateCode: row.candidateCode,
     candidateName: `${row.firstName} ${row.lastName}`,
     schoolName: row.schoolName,
+    className: row.className ?? null,
     examName: row.examName,
     examYear: row.examYear,
     countryName: row.countryName,
-    average: row.average,
-    decision: row.decision,
-    mention: mentionOf(row.average, row.passing),
   };
+  const published = row.status === PUBLISHED && row.availability === AVAILABLE && row.average !== null && row.average !== undefined;
+  return {
+    student,
+    published,
+    result: published ? { ...student, average: row.average, decision: row.decision, mention: mentionOf(row.average, row.passing) } : null,
+  };
+}
+
+/** Résultat publié d'un candidat, ou null. Même règle pour la page publique et pour l'API partenaire. */
+export function publishedResultOf(input) {
+  return candidateLookupOf(input)?.result ?? null;
 }
 
 /** Sessions visibles du public pour un pays (sans statut interne). */
@@ -141,6 +155,20 @@ export function publicSessionsOf(countryCode) {
     ORDER BY exam_year DESC, exam_name COLLATE NOCASE`, countryCode, HIDDEN);
   return rows.map(publicSessionPayload);
 }
+
+publicRouter.post('/lookup', asyncHandler(async (req, res) => {
+  if (tooManyAttempts(req.ip)) {
+    return res.status(429).json({ error: 'Trop de tentatives. Réessayez dans quelques minutes.' });
+  }
+  const data = parseBody(z.object({
+    sessionId: z.string().min(1).max(80),
+    candidateCode: z.string().min(4).max(40),
+    matricule: z.string().min(1).max(40),
+  }), req.body ?? {});
+  const found = candidateLookupOf(data);
+  if (!found) return res.status(404).json({ error: 'Aucun candidat ne correspond à ces identifiants.' });
+  res.json(found);
+}));
 
 publicRouter.post('/results', asyncHandler(async (req, res) => {
   if (tooManyAttempts(req.ip)) {

@@ -15,17 +15,21 @@ type Session = {
   published: boolean;
   consultable: boolean;
 };
-type Result = {
+type Student = {
   candidateCode: string;
   candidateName: string;
   schoolName: string | null;
+  className: string | null;
   examName: string;
   examYear: number;
   countryName: string;
+};
+type Result = Student & {
   average: number;
   decision: 'admis' | 'ajourne';
   mention: string;
 };
+type LookupResponse = { student: Student; published: boolean; result: Result | null };
 
 /**
  * Page publique des examens nationaux : choix du pays, puis de l'examen. Seuls
@@ -45,17 +49,17 @@ export function NationalExams() {
     queryFn: () => get<{ sessions: Session[] }>(`/public/national-exams/sessions?country=${country}`),
   });
   const lookup = useMutation({
-    mutationFn: () => post<{ result: Result }>('/public/national-exams/results', { sessionId, candidateCode: code.trim(), matricule: matricule.trim() }),
+    mutationFn: () => post<LookupResponse>('/public/national-exams/lookup', { sessionId, candidateCode: code.trim(), matricule: matricule.trim() }),
   });
 
   const found = sessions.data?.sessions ?? [];
   const current = found.find((item) => item.id === sessionId) ?? null;
-  const canSubmit = Boolean(current?.consultable && code.trim() && matricule.trim());
+  const canSubmit = Boolean(current && code.trim() && matricule.trim());
 
-  // Présélection : l'examen dont les résultats sont publiés (ou le seul examen du pays) s'ouvre tout de suite.
+  // Présélection automatique : l'examen dont les résultats sont publiés, sinon le plus récent du pays.
   useEffect(() => {
     if (sessionId && found.some((item) => item.id === sessionId)) return;
-    const pick = found.find((item) => item.consultable) ?? (found.length === 1 ? found[0] : null);
+    const pick = found.find((item) => item.consultable) ?? found[0] ?? null;
     if (pick) setSessionId(pick.id);
   }, [found, sessionId]);
   const availabilityText = (item: Session) => {
@@ -93,10 +97,10 @@ export function NationalExams() {
         {current && (
           <>
             <Field label={__snaT('Code candidat')} htmlFor="ene-code">
-              <Input id="ene-code" value={code} autoComplete="off" disabled={!current.consultable} onChange={(event) => setCode(event.target.value)} />
+              <Input id="ene-code" value={code} autoComplete="off" onChange={(event) => { setCode(event.target.value); lookup.reset(); }} />
             </Field>
             <Field label={__snaT('Matricule de l’élève')} htmlFor="ene-matricule">
-              <Input id="ene-matricule" value={matricule} autoComplete="off" disabled={!current.consultable} onChange={(event) => setMatricule(event.target.value)} />
+              <Input id="ene-matricule" value={matricule} autoComplete="off" onChange={(event) => { setMatricule(event.target.value); lookup.reset(); }} />
             </Field>
             <Button variant="primary" loading={lookup.isPending} disabled={!canSubmit} onClick={() => lookup.mutate()}>{__snaT('Rechercher mon résultat')}</Button>
           </>
@@ -109,12 +113,6 @@ export function NationalExams() {
         </p>
       )}
 
-      {current && !current.consultable && (
-        <p className="muted" role="status" style={{ marginTop: 16 }}>
-          {__snaT('Les résultats de cet examen ne sont pas encore disponibles. Ils seront publiés par l’administration.')}
-        </p>
-      )}
-
       {lookup.isError && (
         <div className="alert alert-error" role="alert" style={{ marginTop: 16 }}>
           {lookup.error instanceof ApiError ? lookup.error.message : __snaT('Résultats indisponibles pour le moment.')}
@@ -123,12 +121,24 @@ export function NationalExams() {
 
       {lookup.data && (
         <section className="card" style={{ marginTop: 20 }} aria-live="polite">
-          <h2>{lookup.data.result.candidateName}</h2>
-          <p className="muted">{lookup.data.result.schoolName ?? ''} · {lookup.data.result.examName} {lookup.data.result.examYear} · {lookup.data.result.countryName}</p>
-          <p><strong>{__snaT('Moyenne')} : {lookup.data.result.average.toFixed(2)} / 20</strong></p>
-          <p>{__snaT('Mention')} : {lookup.data.result.mention}</p>
-          <p><strong>{lookup.data.result.decision === 'admis' ? __snaT('Admis') : __snaT('Ajourné')}</strong></p>
-          <p className="small muted">{__snaT('Code candidat')} : {lookup.data.result.candidateCode}</p>
+          <h2>{lookup.data.student.candidateName}</h2>
+          <p className="muted">
+            {[lookup.data.student.schoolName, lookup.data.student.className].filter(Boolean).join(' · ')}
+            {(lookup.data.student.schoolName || lookup.data.student.className) ? ' · ' : ''}
+            {lookup.data.student.examName} {lookup.data.student.examYear} · {lookup.data.student.countryName}
+          </p>
+          <p className="small muted">{__snaT('Code candidat')} : {lookup.data.student.candidateCode}</p>
+          {lookup.data.published && lookup.data.result ? (
+            <>
+              <p><strong>{__snaT('Moyenne')} : {lookup.data.result.average.toFixed(2)} / 20</strong></p>
+              <p>{__snaT('Mention')} : {lookup.data.result.mention}</p>
+              <p><strong>{lookup.data.result.decision === 'admis' ? __snaT('Admis') : __snaT('Ajourné')}</strong></p>
+            </>
+          ) : (
+            <p className="muted" role="status">
+              {__snaT('Les résultats de cet examen ne sont pas encore disponibles. Ils seront publiés par l’administration.')}
+            </p>
+          )}
         </section>
       )}
     </main>

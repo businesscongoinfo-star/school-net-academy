@@ -366,6 +366,31 @@ try {
     assert.equal(support.status, 403);
   });
 
+  await checkAsync('public lookup shows the student at once and the result only once published', async () => {
+    const open = await call('PATCH', `/api/national-exams/sessions/${sessionId}/availability`, 'manager', { availability: 'active' });
+    assert.equal(open.status, 200);
+    const unpublished = await call('PATCH', `/api/national-exams/sessions/${sessionId}/status`, 'manager', { status: 'fermee' });
+    assert.equal(unpublished.status, 200, JSON.stringify(unpublished.json));
+    const before = await call('POST', '/api/public/national-exams/lookup', null, { sessionId, candidateCode: codeA1, matricule: 'BAC-A-001' });
+    assert.equal(before.status, 200, JSON.stringify(before.json));
+    assert.equal(before.json.published, false);
+    assert.equal(before.json.result, null);
+    assert.equal(typeof before.json.student.candidateName, 'string');
+    assert.equal(before.json.student.examName, 'Baccalauréat');
+    const wrong = await call('POST', '/api/public/national-exams/lookup', null, { sessionId, candidateCode: codeA1, matricule: 'BAC-A-002' });
+    assert.equal(wrong.status, 404);
+    assert.equal(wrong.json.error, 'Aucun candidat ne correspond à ces identifiants.');
+    const published = await call('PATCH', `/api/national-exams/sessions/${sessionId}/status`, 'manager', { status: 'publiee' });
+    assert.equal(published.status, 200, JSON.stringify(published.json));
+    const after = await call('POST', '/api/public/national-exams/lookup', null, { sessionId, candidateCode: codeA1, matricule: 'BAC-A-001' });
+    assert.equal(after.json.published, true);
+    assert.equal(typeof after.json.result.average, 'number');
+    const off = await call('PATCH', `/api/national-exams/sessions/${sessionId}/availability`, 'manager', { availability: 'desactivee' });
+    assert.equal(off.status, 200);
+    const gone = await call('POST', '/api/public/national-exams/lookup', null, { sessionId, candidateCode: codeA1, matricule: 'BAC-A-001' });
+    assert.equal(gone.status, 404);
+  });
+
   const isolated = all('SELECT school_id AS schoolId FROM national_exam_candidates').every((row) => ['exam-a', 'exam-b'].includes(row.schoolId));
   if (!isolated) { failures += 1; console.error('  ✘ isolement des candidats'); } else console.log('  ✔ candidates carry a school boundary');
 } finally {
