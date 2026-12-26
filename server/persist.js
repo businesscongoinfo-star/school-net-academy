@@ -353,7 +353,8 @@ export function writeGuard() {
     // différée (markDirty → scheduleSync) puis la fin de réponse la publient.
     if (req.method === 'POST' && path === '/api/auth/logout') return next();
     // Connexion : le verrou (anti force brute partagé) et le rechargement restent
-    // obligatoires ; seule la publication de l'instantané passe après la réponse.
+    // obligatoires. Une connexion réussie répond avant la publication ; un échec est
+    // publié avant réponse pour que le compteur partagé bloque les autres instances.
     const respondBeforePublish = req.method === 'POST' && path === '/api/auth/login';
     const oauthCallback = req.method === 'GET' && path === '/api/auth/oauth/google/callback';
     const gmailOAuthCallback = req.method === 'GET' && path === '/api/platform/gmail-inbox/oauth/callback';
@@ -428,7 +429,9 @@ export function writeGuard() {
 
     res.end = (chunk, encoding, callback) => {
       if (done) return originalEnd(chunk, encoding, callback);
-      if (respondBeforePublish) {
+      // Seule une connexion réussie répond avant publication. Un échec doit être publié
+      // avant la réponse : le compteur partagé des tentatives doit bloquer les autres instances.
+      if (respondBeforePublish && res.statusCode < 400) {
         const sent = originalEnd(chunk, encoding, callback);
         Promise.resolve()
           .then(() => ctx.commit())

@@ -6532,7 +6532,8 @@ kbd {
 }
 
 /* Présences des enseignants : cartes, pointages, congés et calendrier. */
-.teacher-attendance { display: grid; gap: 16px; min-width: 0; }
+.teacher-attendance { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; min-width: 0; max-width: 100%; }
+.teacher-attendance .stack-16 { grid-template-columns: minmax(0, 1fr); min-width: 0; max-width: 100%; }
 .attendance-subtabs { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; padding: 5px; border: 1px solid var(--line); border-radius: 14px; background: var(--surface); }
 .attendance-subtabs .tab { display: inline-flex; align-items: center; justify-content: center; gap: 7px; min-height: 38px; padding: 8px 12px; border: 0; border-radius: 10px; color: var(--ink-500); background: transparent; font: inherit; font-size: 12px; font-weight: 650; cursor: pointer; transition: background .16s ease, color .16s ease; }
 .attendance-subtabs .tab:hover { color: var(--ink-800); background: var(--surface-2); }

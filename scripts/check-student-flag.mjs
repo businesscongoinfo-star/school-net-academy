@@ -86,7 +86,7 @@ try {
   assert.equal(patched.json.student.student_type, 'eleve');
 
   const imported = await request('/students/import', { method: 'POST', body: {
-    rows: [{ firstName: 'Éloi', lastName: 'Importé', gender: 'M', studentType: 'eleve' }],
+    rows: [{ firstName: 'Éloi', lastName: 'Importé', gender: 'M', studentType: 'eleve', guardianEmail: 'tuteur.import@example.test', guardianName: 'Tuteur Import' }],
     notify: false,
   } });
   assert.equal(imported.status, 201, JSON.stringify(imported.json));
