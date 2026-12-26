@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useMutation, useQuery } from '@tanstack/react-query';
 import { Link } from 'react-router-dom';
 import { ApiError, get, post } from '../lib/api';
@@ -51,6 +51,13 @@ export function NationalExams() {
   const found = sessions.data?.sessions ?? [];
   const current = found.find((item) => item.id === sessionId) ?? null;
   const canSubmit = Boolean(current?.consultable && code.trim() && matricule.trim());
+
+  // Présélection : l'examen dont les résultats sont publiés (ou le seul examen du pays) s'ouvre tout de suite.
+  useEffect(() => {
+    if (sessionId && found.some((item) => item.id === sessionId)) return;
+    const pick = found.find((item) => item.consultable) ?? (found.length === 1 ? found[0] : null);
+    if (pick) setSessionId(pick.id);
+  }, [found, sessionId]);
   const availabilityText = (item: Session) => {
     if (item.consultable) return __snaT('résultats disponibles');
     if (item.availability === 'active') return __snaT('résultats bientôt publiés');
@@ -83,18 +90,24 @@ export function NationalExams() {
             ))}
           </Select>
         </Field>
-        {current?.consultable && (
+        {current && (
           <>
             <Field label={__snaT('Code candidat')} htmlFor="ene-code">
-              <Input id="ene-code" value={code} autoComplete="off" onChange={(event) => setCode(event.target.value)} />
+              <Input id="ene-code" value={code} autoComplete="off" disabled={!current.consultable} onChange={(event) => setCode(event.target.value)} />
             </Field>
             <Field label={__snaT('Matricule de l’élève')} htmlFor="ene-matricule">
-              <Input id="ene-matricule" value={matricule} autoComplete="off" onChange={(event) => setMatricule(event.target.value)} />
+              <Input id="ene-matricule" value={matricule} autoComplete="off" disabled={!current.consultable} onChange={(event) => setMatricule(event.target.value)} />
             </Field>
-            <Button variant="primary" loading={lookup.isPending} disabled={!canSubmit} onClick={() => lookup.mutate()}>{__snaT('Consulter mon résultat')}</Button>
+            <Button variant="primary" loading={lookup.isPending} disabled={!canSubmit} onClick={() => lookup.mutate()}>{__snaT('Rechercher mon résultat')}</Button>
           </>
         )}
       </div>
+
+      {!found.length && sessions.isSuccess && (
+        <p className="muted" role="status" style={{ marginTop: 16 }}>
+          {__snaT('Aucun examen n’est ouvert au public pour ce pays pour le moment.')}
+        </p>
+      )}
 
       {current && !current.consultable && (
         <p className="muted" role="status" style={{ marginTop: 16 }}>

@@ -15,6 +15,9 @@ export const PAGE_TRANSLATIONS: Record<string, UiTranslation> = {
   "Motif du changement": ["Reason for the change", "Sababu ya mabadiliko", "سبب التغيير", "Motivo da alteração"],
   "Rétablir le SMS": ["Restore SMS", "Rejesha SMS", "استعادة الرسائل القصيرة", "Restabelecer o SMS"],
   "Retirer le SMS de cette offre": ["Remove SMS from this offer", "Ondoa SMS kwenye ofa hii", "إزالة الرسائل القصيرة من هذا العرض", "Retirar o SMS desta oferta"],
+  // Résultats publics : recherche ouverte dès qu'un examen est publié
+  "Rechercher mon résultat": ["Search my result", "Tafuta matokeo yangu", "البحث عن نتيجتي", "Pesquisar meu resultado"],
+  "Aucun examen n’est ouvert au public pour ce pays pour le moment.": ["No exam is open to the public for this country at the moment.", "Hakuna mtihani uliofunguliwa kwa umma kwa nchi hii kwa sasa.", "لا يوجد امتحان مفتوح للجمهور لهذا البلد حالياً.", "Nenhum exame está aberto ao público para este país no momento."],
   // Examens nationaux : niveaux du pays, recherche par matricule, import de liste
   "{count} élève(s) inscrit(s). {skipped} signalé(s).": ["{count} student(s) registered. {skipped} flagged.", "{count} mwanafunzi wamesajiliwa. {skipped} wamewekwa alama.", "تم تسجيل {count} تلميذ. تم الإبلاغ عن {skipped}.", "{count} aluno(s) inscrito(s). {skipped} sinalizado(s)."],
   "Niveaux du pays": ["Levels in the country", "Ngazi za nchi", "مستويات البلد", "Níveis do país"],
