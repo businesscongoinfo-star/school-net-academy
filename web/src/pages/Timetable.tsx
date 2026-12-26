@@ -26,6 +26,7 @@ const emptyForm: FormState = {
   day: 'Lundi', startTime: '08:00', endTime: '10:00', kind: 'Cours',
 };
 
+const WEEK_DAYS = ['Lundi', 'Mardi', 'Mercredi', 'Jeudi', 'Vendredi', 'Samedi', 'Dimanche'];
 const TODAY_LABEL = ['Dimanche', 'Lundi', 'Mardi', 'Mercredi', 'Jeudi', 'Vendredi', 'Samedi'][new Date().getDay()];
 
 export function Timetable() {
@@ -55,8 +56,8 @@ export function Timetable() {
     ),
   });
 
-  const days = (data?.days ?? ['Lundi', 'Mardi', 'Mercredi', 'Jeudi', 'Vendredi']).filter((day) => day !== 'Samedi'
-    || (data?.items ?? []).some((item) => item.day === 'Samedi'));
+  // La semaine complète est toujours affichée (lundi à dimanche), même sans séance le samedi ou le dimanche.
+  const days = data?.days ?? WEEK_DAYS;
   const items = data?.items ?? [];
 
   const byDay = useMemo(() => {
@@ -160,7 +161,7 @@ export function Timetable() {
       />
 
       <div className="grid grid-4">
-        <StatCard label="Séances / semaine" value={items.length} icon={CalendarDays} loading={isLoading} foot={<span>{days.length} jours ouvrés</span>} />
+        <StatCard label="Séances / semaine" value={items.length} icon={CalendarDays} loading={isLoading} foot={<span>{days.length} <StaticText source={"jours de la semaine"} /></span>} />
         <StatCard label={`Aujourd'hui (${TODAY_LABEL})`} value={todayCount} icon={Clock} tone="info" loading={isLoading} foot={<span>Cours et examens</span>} />
         <StatCard label="Salles utilisées" value={new Set(items.map((item) => item.room).filter(Boolean)).size} icon={MapPin} tone="violet" loading={isLoading} foot={<span>Salles et amphis</span>} />
         <StatCard label="Examens planifiés" value={items.filter((item) => item.kind === 'Examen' || item.kind === 'Soutenance').length} icon={AlertTriangle} tone="amber" loading={isLoading} foot={<span>Évaluations</span>} />
@@ -304,7 +305,7 @@ export function Timetable() {
           )}
           <Field label={t("Jour")} htmlFor="sDay">
             <Select id="sDay" value={form.day} onChange={(event) => setForm({ ...form, day: event.target.value })}>
-              {(meta?.days ?? ['Lundi', 'Mardi', 'Mercredi', 'Jeudi', 'Vendredi', 'Samedi']).map((day) => (
+              {(meta?.days ?? WEEK_DAYS).map((day) => (
                 <option key={day} value={day}>{day}</option>
               ))}
             </Select>

@@ -313,6 +313,9 @@ export const COURSE_TRANSLATIONS: Record<string, CourseTranslation> = {
   'TP': ['Lab', 'Mazoezi ya maabara', 'درس مخبري', 'Aula de laboratório'],
   'Examen': ['Exam', 'Mtihani', 'امتحان', 'Exame'],
   'Soutenance': ['Defense', 'Utetezi wa kazi', 'مناقشة', 'Defesa'],
+  'Mes résultats': ['My results', 'Matokeo yangu', 'نتائجي', 'Meus resultados'],
+  'Résultats d’examens disponibles': ['Exam results available', 'Matokeo ya mitihani yanapatikana', 'نتائج امتحانات متاحة', 'Resultados de exames disponíveis'],
+  'La consultation de vos résultats est fermée ou pas encore ouverte.': ['Viewing your results is closed or not yet open.', 'Kuonyesha matokeo yako kumefungwa au hakujafunguliwa bado.', 'الاطلاع على نتائجك مغلق أو لم يفتح بعد.', 'A consulta dos seus resultados está fechada ou ainda não está aberta.'],
 };
 
 /** Renvoie une traduction lorsqu’une clé figure dans le catalogue des cours. */

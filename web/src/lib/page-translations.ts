@@ -4102,6 +4102,7 @@ export const PAGE_TRANSLATIONS: Record<string, UiTranslation> = {
   "inscrit(s) ·": ["enrolled ·", "amesajiliwa ·", "مسجل ·", "inscrito(s) ·"],
   "jours": ["days", "siku", "أيام", "dias"],
   "jours ouvrés": ["business days", "siku za kazi", "أيام عمل", "dias úteis"],
+  "jours de la semaine": ["days of the week", "siku za wiki", "أيام الأسبوع", "dias da semana"],
   "ligne(s)": ["line(s)", "mstari/mistari", "سطر/أسطر", "linha(s)"],
   "lignes archivées": ["archived lines", "mistari iliyohifadhiwa", "السطور المؤرشفة", "linhas arquivadas"],
   "lit(s) libre(s)": ["available bed(s)", "kitanda/vitanda vilivyo wazi", "سرير/أسرّة شاغرة", "cama(s) livre(s)"],
