@@ -7571,3 +7571,49 @@ a.media-support-name:hover { text-decoration: underline; }
   .media-cover-preview { width: 120px; height: 80px; }
   .book-cell .media-thumb { width: 30px; height: 42px; }
 }
+
+/* Signature en ligne des bulletins : panneau hors impression, marques imprimées avec le bulletin. */
+.bulletin-signature-panel {
+  margin-top: 18px; padding: 16px; border: 1px solid #d8e6e2; border-radius: 14px;
+  background: #fbfdfc; color: #243d38; display: grid; gap: 14px;
+}
+.bulletin-signature-panel-head { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.bulletin-signature-panel-head > svg { color: #3f7d70; flex: 0 0 auto; }
+.bulletin-signature-panel-head > div { flex: 1 1 200px; min-width: 0; }
+.bulletin-signature-lock {
+  display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px; border-radius: 999px;
+  background: #e8f3f0; color: #2d6358; font-size: 12px; font-weight: 600;
+}
+.bulletin-signature-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; }
+.bulletin-signature-list li {
+  display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding: 10px 12px;
+  border: 1px solid #e1ebe8; border-radius: 10px; background: #fff;
+}
+.bulletin-signature-list li > svg { color: #3f7d70; flex: 0 0 auto; }
+.bulletin-signature-list .grow { flex: 1 1 180px; min-width: 0; }
+.bulletin-signature-thumb { width: 96px; height: 40px; object-fit: contain; background: #fff; border-radius: 6px; }
+.bulletin-signature-form { display: grid; gap: 12px; }
+.bulletin-signature-form > p { margin: 0; }
+.bulletin-signature-field { display: grid; gap: 6px; }
+.bulletin-signature-field > span { font-size: 13px; font-weight: 600; }
+.bulletin-signature-field .input { max-width: 420px; }
+.bulletin-signature-canvas {
+  width: 100%; max-width: 720px; height: auto; aspect-ratio: 720 / 220; border-radius: 10px;
+  border: 1px dashed #9bb8b0; background: #fff; touch-action: none; cursor: crosshair;
+}
+.bulletin-signature-tools { display: flex; justify-content: flex-start; }
+.bulletin-signature-confirm { display: flex; align-items: flex-start; gap: 10px; font-size: 14px; line-height: 1.45; }
+.bulletin-signature-confirm input { margin-top: 3px; width: 18px; height: 18px; flex: 0 0 auto; }
+.bulletin-signed-marks {
+  display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 18px; margin-top: 18px;
+}
+.bulletin-signed-mark { width: 200px; text-align: center; page-break-inside: avoid; }
+.bulletin-signed-mark img { display: block; margin: 0 auto; max-height: 56px; max-width: 100%; object-fit: contain; }
+.bulletin-signed-mark-role { margin-top: 4px; font-size: 11px; text-transform: uppercase; letter-spacing: .04em; color: #6b7f7a; }
+.bulletin-signed-mark-name { font-weight: 700; font-size: 13px; }
+.bulletin-signed-mark-date { font-size: 11px; color: #6b7f7a; }
+@media (max-width: 640px) {
+  .bulletin-signature-panel { padding: 12px; }
+  .bulletin-signed-marks { justify-content: stretch; }
+  .bulletin-signed-mark { width: 100%; }
+}

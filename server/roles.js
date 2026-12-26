@@ -345,6 +345,8 @@ const MODULE_PREFIXES = {
   attendance: 'attendance',
   grades: 'grades',
   results: 'grades',
+  // Signature des bulletins : même domaine que les notes qui les composent.
+  'report-signatures': 'grades',
   courses: 'courses',
   learning: 'courses',
   schedules: 'timetable',

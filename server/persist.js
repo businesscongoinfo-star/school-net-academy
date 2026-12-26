@@ -348,6 +348,13 @@ export function writeGuard() {
     // Le compteur n'accepte aucune donnée de requête; son incrément est atomique
     // directement dans Supabase et ne doit pas sérialiser les pages visitées.
     if (req.method === 'POST' && path === '/api/page-views') return next();
+    // Déconnexion : la révocation est écrite tout de suite dans la base locale,
+    // la réponse part sans attendre le verrou ni la publication. La synchro
+    // différée (markDirty → scheduleSync) puis la fin de réponse la publient.
+    if (req.method === 'POST' && path === '/api/auth/logout') return next();
+    // Connexion : le verrou (anti force brute partagé) et le rechargement restent
+    // obligatoires ; seule la publication de l'instantané passe après la réponse.
+    const respondBeforePublish = req.method === 'POST' && path === '/api/auth/login';
     const oauthCallback = req.method === 'GET' && path === '/api/auth/oauth/google/callback';
     const gmailOAuthCallback = req.method === 'GET' && path === '/api/platform/gmail-inbox/oauth/callback';
     const gmailInboxCron = req.method === 'GET' && path === '/api/cron/gmail-inbox';
@@ -421,6 +428,17 @@ export function writeGuard() {
 
     res.end = (chunk, encoding, callback) => {
       if (done) return originalEnd(chunk, encoding, callback);
+      if (respondBeforePublish) {
+        const sent = originalEnd(chunk, encoding, callback);
+        Promise.resolve()
+          .then(() => ctx.commit())
+          .then((result) => {
+            if (!result?.ok) console.error('[persist] publication après connexion non confirmée :', result?.error ?? 'inconnue');
+          })
+          .catch((error) => console.error('[persist] publication après connexion en échec :', error?.message ?? error))
+          .finally(release);
+        return sent;
+      }
       Promise.resolve()
         .then(() => ctx.commit())
         .then((result) => {
