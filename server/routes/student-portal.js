@@ -13,6 +13,7 @@ import { isModuleEnabled } from '../modules.js';
 import { tenantFeatureEnabled } from '../tenant-features.js';
 import { schoolLocalDate } from '../attendanceAutomation.js';
 import { STUDENT_PROFILE_TENANT_SQL } from '../institution-types.js';
+import { consultableNationalResultsOf, consultableResultPdfOf } from './national-exams.js';
 
 const router = Router();
 const MAX_DOCUMENT_BYTES = 2 * 1024 * 1024;
@@ -164,6 +165,56 @@ router.get('/documents/:id', requireAuth, asyncHandler(async (req, res) => {
   res.set('Content-Type', match[1]);
   res.set('Content-Length', String(buffer.length));
   res.set('Content-Disposition', `inline; filename="document"; filename*=UTF-8''${encodeURIComponent(base)}`);
+  res.send(buffer);
+}));
+
+/** Résultats d'examens nationaux consultables par l'élève (publiés, actifs, non échus). */
+function nationalResultsGate(req) {
+  if (req.user.role !== 'student') throw forbidden();
+  const student = studentIdentity(db, req.user.id);
+  if (!student) throw forbidden();
+  if (accessState(tenantOf(req.user)).blocked) throw forbidden('Contactez votre établissement pour rétablir son accès.');
+  const snapshot = studentPortalSnapshot(db, req.user.id, { today: schoolLocalDate(student.school_id) });
+  if (!snapshot?.financialAccess?.allowed) throw forbidden('Accès suspendu : frais impayés. Contactez votre établissement.');
+  return student;
+}
+
+router.get('/national-results', requireAuth, asyncHandler(async (req, res) => {
+  const student = nationalResultsGate(req);
+  const items = consultableNationalResultsOf(student.id, student.school_id);
+  const closings = items.map((item) => item.endAt).filter(Boolean).sort();
+  res.set('Cache-Control', 'private, no-store');
+  res.json({
+    serverNow: new Date().toISOString(),
+    closesAt: closings[0] ?? null,
+    items: items.map((item) => ({
+      candidateId: item.candidateId,
+      candidateCode: item.candidateCode,
+      examName: item.examName,
+      examYear: item.examYear,
+      countryName: item.countryName,
+      endAt: item.endAt ?? null,
+      average: item.average,
+      decision: item.decision,
+      mention: item.mention,
+      pdfUrl: `/api/student-portal/national-results/${encodeURIComponent(item.candidateId)}/pdf`,
+    })),
+  });
+}));
+
+router.get('/national-results/:candidateId/pdf', requireAuth, asyncHandler(async (req, res) => {
+  const student = nationalResultsGate(req);
+  const document = consultableResultPdfOf(req.params.candidateId, student.id, student.school_id);
+  if (!document) throw notFound('Résultat introuvable ou plus consultable.');
+  const match = String(document.data).match(/^data:application\/pdf;base64,([A-Za-z0-9+/]+={0,2})$/);
+  if (!match) throw notFound('Résultat introuvable ou plus consultable.');
+  const buffer = Buffer.from(match[1], 'base64');
+  const base = path.basename(String(document.fileName || 'resultat.pdf').replace(/[\r\n\0]/g, '')).slice(0, 140) || 'resultat.pdf';
+  res.set('Cache-Control', 'private, no-store');
+  res.set('X-Content-Type-Options', 'nosniff');
+  res.set('Content-Type', 'application/pdf');
+  res.set('Content-Length', String(buffer.length));
+  res.set('Content-Disposition', `attachment; filename="${base.replace(/"/g, '')}"; filename*=UTF-8''${encodeURIComponent(base)}`);
   res.send(buffer);
 }));
 

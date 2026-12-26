@@ -676,6 +676,18 @@ CREATE TABLE IF NOT EXISTS national_exam_results (
   entered_at TEXT NOT NULL
 );
 
+-- Relevé PDF de chaque résultat, créé à la publication (une fois par candidat).
+CREATE TABLE IF NOT EXISTS national_exam_result_pdfs (
+  candidate_id TEXT PRIMARY KEY,
+  session_id TEXT NOT NULL,
+  school_id TEXT NOT NULL,
+  student_id TEXT NOT NULL,
+  file_name TEXT NOT NULL,
+  data TEXT NOT NULL,
+  created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_national_result_pdfs_student ON national_exam_result_pdfs(student_id, school_id);
+
 CREATE TABLE IF NOT EXISTS admissions (
   id TEXT PRIMARY KEY,
   reference TEXT NOT NULL UNIQUE,

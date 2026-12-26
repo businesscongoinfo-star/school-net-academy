@@ -20,6 +20,7 @@ import { asyncHandler, badRequest, conflict, forbidden, notFound, parseBody } fr
 import { requirePlatform } from '../platform.js';
 import { createPartnerKey, partnerKeyView, recentPartnerCalls, PARTNER_SCOPES } from '../partnerApi.js';
 import { matriculeRuleFor, nationalMatriculeError } from '../countryMatricule.js';
+import { renderResultPdfDataUrl } from '../nationalResultPdf.js';
 
 const UNAVAILABLE = 'Résultats indisponibles pour le moment.';
 const PUBLISHED = 'publiee';
@@ -87,6 +88,79 @@ export function applyScheduledPublications(at = new Date().toISOString()) {
       AND EXISTS (SELECT 1 FROM national_exam_results r JOIN national_exam_candidates c ON c.id = r.candidate_id WHERE c.session_id = national_exam_sessions.id)`,
   PUBLISHED, AVAILABLE, at, at, at, PUBLISHED);
   applyScheduledEnds(at);
+  ensureNationalResultPdfs();
+}
+
+/**
+ * Crée le relevé PDF de chaque résultat publié, une seule fois par candidat.
+ * Appelée à chaque publication (manuelle ou programmée) ; un échec ne bloque jamais la lecture.
+ */
+export function ensureNationalResultPdfs(at = new Date()) {
+  const rows = all(`SELECT c.id AS candidateId, c.candidate_code AS candidateCode, c.session_id AS sessionId,
+      c.school_id AS schoolId, s.id AS studentId, s.first_name AS firstName, s.last_name AS lastName,
+      s.matricule AS matricule, s.national_matricule AS nationalMatricule, cl.name AS className, t.name AS schoolName,
+      sess.exam_name AS examName, sess.exam_year AS examYear, sess.country_name AS countryName,
+      sess.passing_average AS passing, r.average AS average, r.decision AS decision
+    FROM national_exam_results r
+    JOIN national_exam_candidates c ON c.id = r.candidate_id
+    JOIN national_exam_sessions sess ON sess.id = c.session_id AND sess.status = ?
+    JOIN students s ON s.id = c.student_id AND s.school_id = c.school_id
+    LEFT JOIN classes cl ON cl.id = s.class_id AND cl.school_id = s.school_id
+    LEFT JOIN tenants t ON t.id = c.school_id
+    WHERE NOT EXISTS (SELECT 1 FROM national_exam_result_pdfs p WHERE p.candidate_id = c.id)`, PUBLISHED);
+  for (const row of rows) {
+    try {
+      const data = renderResultPdfDataUrl({
+        countryName: row.countryName,
+        examName: row.examName,
+        examYear: row.examYear,
+        schoolName: row.schoolName,
+        className: row.className,
+        studentName: `${row.firstName} ${row.lastName}`,
+        matricule: row.matricule,
+        nationalMatricule: row.nationalMatricule,
+        candidateCode: row.candidateCode,
+        average: row.average,
+        mention: mentionOf(row.average, row.passing),
+        decision: row.decision,
+        passing: row.passing,
+      }, { issuedAt: at });
+      const fileName = `resultat-${row.examName}-${row.examYear}-${row.candidateCode}.pdf`.replace(/[^A-Za-z0-9._-]+/g, '-');
+      run(`INSERT OR IGNORE INTO national_exam_result_pdfs(candidate_id, session_id, school_id, student_id, file_name, data, created_at)
+        VALUES(?,?,?,?,?,?,?)`, row.candidateId, row.sessionId, row.schoolId, row.studentId, fileName, data, now());
+    } catch (error) {
+      console.error('[examens] relevé PDF non généré', row.candidateCode, error?.message);
+    }
+  }
+}
+
+/** Résultats consultables par un élève : examen publié, actif et non échu, avec son relevé PDF. */
+export function consultableNationalResultsOf(studentId, schoolId) {
+  applyScheduledPublications();
+  return all(`SELECT c.id AS candidateId, c.candidate_code AS candidateCode, sess.exam_name AS examName,
+      sess.exam_year AS examYear, sess.country_name AS countryName, sess.end_at AS endAt,
+      sess.passing_average AS passing, r.average AS average, r.decision AS decision
+    FROM national_exam_candidates c
+    JOIN national_exam_sessions sess ON sess.id = c.session_id
+    JOIN national_exam_results r ON r.candidate_id = c.id
+    JOIN national_exam_result_pdfs p ON p.candidate_id = c.id
+    WHERE c.student_id = ? AND c.school_id = ? AND sess.status = ? AND sess.availability = ?
+      AND (sess.end_at IS NULL OR sess.end_at > ?)
+    ORDER BY sess.exam_year DESC, sess.exam_name COLLATE NOCASE`,
+  studentId, schoolId, PUBLISHED, AVAILABLE, now())
+    .map((row) => ({ ...row, mention: mentionOf(row.average, row.passing) }));
+}
+
+/** Relevé PDF d'un candidat de l'élève, seulement si le résultat est encore consultable. */
+export function consultableResultPdfOf(candidateId, studentId, schoolId) {
+  applyScheduledPublications();
+  return get(`SELECT p.file_name AS fileName, p.data AS data
+    FROM national_exam_result_pdfs p
+    JOIN national_exam_candidates c ON c.id = p.candidate_id
+    JOIN national_exam_sessions sess ON sess.id = c.session_id
+    WHERE p.candidate_id = ? AND c.student_id = ? AND c.school_id = ? AND sess.status = ? AND sess.availability = ?
+      AND (sess.end_at IS NULL OR sess.end_at > ?)`,
+  candidateId, studentId, schoolId, PUBLISHED, AVAILABLE, now()) ?? null;
 }
 
 /**
@@ -243,12 +317,15 @@ router.get('/sessions', asyncHandler(async (req, res) => {
   ...(isPlatform(req.user) ? [] : [school])).map((row) => [row.id, row.count]));
   const withResults = new Set(all(`SELECT DISTINCT c.session_id AS id FROM national_exam_results r
     JOIN national_exam_candidates c ON c.id = r.candidate_id`).map((row) => row.id));
+  const pdfCounts = new Map(all('SELECT session_id AS id, COUNT(*) AS count FROM national_exam_result_pdfs GROUP BY session_id')
+    .map((row) => [row.id, row.count]));
   res.json({
     serverNow: now(),
     sessions: rows.map((row) => ({
       ...sessionPayload(row),
       candidateCount: counts.get(row.id) ?? 0,
       hasResults: withResults.has(row.id),
+      resultPdfCount: pdfCounts.get(row.id) ?? 0,
     })),
   });
 }));
@@ -294,6 +371,7 @@ router.patch('/sessions/:id/status', requirePlatform('owner', 'manager'), asyncH
   run('UPDATE national_exam_sessions SET status = ?, published_at = ?, availability = ?, updated_at = ? WHERE id = ?',
     status, status === PUBLISHED ? at : null, availability, at, session.id);
   applyScheduledEnds(at);
+  ensureNationalResultPdfs();
   recordAudit({ req, action: 'examen_national.statut', entity: 'national_exam_session', entityId: session.id,
     before: { status: session.status, availability: session.availability ?? 'attente' }, after: { status, availability } });
   res.json({ session: sessionPayload(sessionOrThrow(session.id)) });

@@ -25,6 +25,7 @@ type Session = {
   endAt: string | null;
   hasResults: boolean;
   candidateCount?: number;
+  resultPdfCount?: number;
 };
 
 type SessionsResponse = { serverNow: string; sessions: Session[] };
@@ -484,7 +485,10 @@ export function NationalExamsPanel({ canWrite, canGrade = canWrite, canManagePar
                       <div className="small muted">{item.publishApplied ? __snaT('Publiée automatiquement le') : __snaT('Programmée le')} {formatBrazzaville(item.publishAt)}</div>
                     )}
                   </td>
-                  <td data-label={__snaT('Candidats')} className="ne-count">{item.candidateCount ?? 0}</td>
+                  <td data-label={__snaT('Candidats')} className="ne-count">
+                    {item.candidateCount ?? 0}
+                    {(item.resultPdfCount ?? 0) > 0 && <div className="small muted">{__snaT('Relevés PDF')} : {item.resultPdfCount}</div>}
+                  </td>
                   <td data-label={__snaT('Actions')} className="ne-actions" onClick={(event) => event.stopPropagation()}>
                     {canWrite && item.status === 'inscriptions' && (
                       <Button size="sm" onClick={() => setStatus(item.id, 'fermee')}>{__snaT('Fermer les inscriptions')}</Button>
