@@ -254,6 +254,46 @@ try {
     assert.equal(tableIsolated, true);
     assert.equal(pathsIsolated, true);
   });
+  // Clôture automatique de fin d'année : garde-fou, puis passage une seule fois.
+  const { runYearEndPromotionJob, yearToCloseOn } = await import('../server/yearEndPromotion.js');
+  check('year-end job closes the academic year that ended on 1 September', () => {
+    assert.equal(yearToCloseOn(new Date('2026-11-01T10:00:00Z')), '2025-2026');
+    assert.equal(yearToCloseOn(new Date('2026-08-31T10:00:00Z')), '2024-2025');
+  });
+  const yeSchool = 'yearend-auto-test';
+  run(`INSERT INTO tenants (id, name, kind, institution_type, country, country_code, currency, status, plan, seats, created_at, updated_at)
+       VALUES (?, ?, 'ecole', 'ecole', 'Congo', 'CG', 'XAF', 'actif', 'pro', 100, ?, ?)`, yeSchool, yeSchool, ts, ts);
+  run(`INSERT INTO report_settings (school_id, country_code, scale, period_label, periods, updated_at)
+       VALUES (?, 'CG', 20, 'Trimestre', 3, ?)`, yeSchool, ts);
+  run(`INSERT INTO users (id, email, password_hash, name, role, status, created_at, updated_at, tenant_id)
+       VALUES ('ye-admin', 'ye-admin@test.local', 'x', 'Direction test', 'admin', 'actif', ?, ?, ?)`, ts, ts, yeSchool);
+  run(`INSERT INTO promotion_settings (school_id, mode, updated_by, updated_at) VALUES (?, 'automatic', 'ye-admin', ?)`, yeSchool, ts);
+  run(`INSERT INTO promotion_paths (id, school_id, source_level, target_level, graduates, updated_by, updated_at) VALUES ('ye-path-6e', ?, '6ème', '5ème', 0, 'ye-admin', ?)`, yeSchool, ts);
+  makeClass('ye-6e', yeSchool, '6ème A', '6ème');
+  makeClass('ye-5e', yeSchool, '5ème A', '5ème');
+  makeStudent('ye-pass', yeSchool, 'Complet', 'ye-6e');
+  makeStudent('ye-late', yeSchool, 'Incomplet', 'ye-6e');
+  [14, 12, 13].forEach((score, index) => makeGrade(`ye-pass-t${index + 1}`, yeSchool, 'ye-pass', `Trimestre ${index + 1}`, score));
+  [12, 10].forEach((score, index) => makeGrade(`ye-late-t${index + 1}`, yeSchool, 'ye-late', `Trimestre ${index + 1}`, score));
+  const juneDate = new Date('2026-11-01T10:00:00Z');
+  await checkAsync('year-end job holds closure while a grade is missing and warns the director', async () => {
+    const report = await runYearEndPromotionJob({ date: juneDate });
+    const entry = report.schools.find((item) => item.schoolId === yeSchool);
+    assert.equal(entry?.status, 'bloquee', JSON.stringify(entry));
+    assert.equal(get('SELECT COUNT(*) AS count FROM promotion_closures WHERE school_id = ?', yeSchool).count, 0);
+    assert.equal(get('SELECT COUNT(*) AS count FROM student_promotions WHERE school_id = ?', yeSchool).count, 0);
+    assert.equal(get('SELECT COUNT(*) AS count FROM notifications WHERE user_id = ? AND title LIKE ?', 'ye-admin', '%clôture automatique bloquée%').count >= 1, true);
+  });
+  makeGrade('ye-late-t3', yeSchool, 'ye-late', 'Trimestre 3', 7);
+  await checkAsync('year-end job closes once complete and never recalculates a closed year', async () => {
+    const first = await runYearEndPromotionJob({ date: juneDate });
+    assert.equal(first.schools.find((item) => item.schoolId === yeSchool)?.status, 'cloturee', JSON.stringify(first.schools.find((item) => item.schoolId === yeSchool)));
+    assert.equal(get('SELECT decision FROM student_promotions WHERE student_id = ?', 'ye-pass').decision, 'promoted');
+    assert.equal(get('SELECT decision FROM student_promotions WHERE student_id = ?', 'ye-late').decision, 'repeat');
+    assert.equal(get('SELECT class_id AS classId FROM students WHERE id = ?', 'ye-late').classId, 'ye-6e');
+    const second = await runYearEndPromotionJob({ date: juneDate });
+    assert.equal(second.schools.find((item) => item.schoolId === yeSchool)?.status, 'deja_cloturee');
+  });
 } finally {
   if (server) await new Promise((resolve) => server.close(resolve));
   closeDatabase();

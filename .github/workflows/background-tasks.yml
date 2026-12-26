@@ -25,6 +25,7 @@ on:
     - cron: '20 7 * * *'      # rappels d'échéance d'abonnement (15, 10, 5 jours)
     - cron: '10 7 * * 1'      # bilans hebdomadaires (lundi)
     - cron: '40 5 * * *'      # calendrier : jours fériés demain, changements de trimestre
+    - cron: '50 5 * * *'      # fin d'année : clôture automatique des passages (mode automatique)
   workflow_dispatch:
     inputs:
       task:
@@ -81,6 +82,10 @@ jobs:
       - name: Calendrier scolaire (jours fériés, trimestres)
         if: always() && ((env.SCHEDULE == '40 5 * * *') || (env.TASK == 'calendar'))
         run: bash .github/scripts/call-cron.sh calendar
+
+      - name: "Fin d'année - clôture automatique des passages"
+        if: always() && ((env.SCHEDULE == '50 5 * * *') || (env.TASK == 'year-end-promotion'))
+        run: bash .github/scripts/call-cron.sh year-end-promotion
 
       - name: Sauvegardes quotidiennes
         if: always() && ((env.SCHEDULE == '35 1 * * *') || (env.TASK == 'backups'))

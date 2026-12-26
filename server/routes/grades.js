@@ -438,6 +438,134 @@ router.put('/promotions/paths', asyncHandler(async (req, res) => {
   res.json({ paths });
 }));
 
+/**
+ * Clôture une année scolaire : décisions automatiques ou manuelles, puis
+ * verrouillage. Utilisée par la route de délibération et par la tâche de fin
+ * d'année ; `submitted` est vide en mode automatique.
+ */
+export function closePromotionYear({ schoolId, range, submitted = [], actorId }) {
+  const decidedAt = now();
+  return withPromotionTransaction(() => {
+  if (get('SELECT id FROM promotion_closures WHERE school_id = ? AND academic_year = ?', schoolId, range.year)) {
+    throw badRequest(`L'année scolaire ${range.year} est déjà clôturée. Les décisions sont définitives.`);
+  }
+  const settings = promotionSettingsFor(schoolId);
+  const context = promotionContext({ schoolId, academicYear: range.year, mode: settings.mode });
+  if (!context.items.length) throw badRequest('Aucun élève actif à faire passer pour cette année scolaire.');
+
+  const finalDecisions = [];
+  if (settings.mode === 'automatic') {
+    if (submitted.length) throw badRequest('Le mode automatique calcule les décisions à partir des moyennes finales.');
+    const blocked = context.items.filter((item) => !item.canPromoteAutomatically);
+    if (blocked.length) {
+      const names = blocked.slice(0, 8).map((item) => `${item.studentName}${item.reason ? ` (${item.reason})` : ''}`).join('; ');
+      throw badRequest(`Clôture automatique impossible : ${blocked.length} élève(s) ont des résultats incomplets ou une progression non définie. ${names}`);
+    }
+    for (const item of context.items) {
+      finalDecisions.push({
+        item,
+        decision: item.suggestedDecision,
+        targetClassId: item.suggestedDecision === 'promoted' ? item.targetClassId : null,
+        targetAcademicLevel: item.suggestedDecision === 'promoted' ? item.targetAcademicLevel : null,
+        reason: item.suggestedDecision === 'promoted' || item.suggestedDecision === 'graduated'
+          ? 'Décision automatique selon la moyenne annuelle et le seuil de réussite de l’établissement.'
+          : 'Redoublement automatique : moyenne annuelle inférieure au seuil de réussite.',
+      });
+    }
+  } else {
+    const byStudent = new Map(submitted.map((decision) => [decision.studentId, decision]));
+    if (byStudent.size !== submitted.length || byStudent.size !== context.items.length
+        || context.items.some((item) => !byStudent.has(item.studentId))) {
+      throw badRequest('La délibération manuelle doit contenir une décision pour chaque élève actif, sans doublon.');
+    }
+    const incomplete = context.items.filter((item) => !item.canDecide);
+    if (incomplete.length) {
+      const names = incomplete.slice(0, 8).map((item) => `${item.studentName}${item.reason ? ` (${item.reason})` : ''}`).join('; ');
+      throw badRequest(`Délibération impossible : les résultats annuels sont incomplets pour ${incomplete.length} élève(s). ${names}`);
+    }
+    for (const item of context.items) {
+      const choice = byStudent.get(item.studentId);
+      let targetClassId = null;
+      let targetAcademicLevel = null;
+      if (choice.decision === 'promoted' && item.studentType === 'etudiant') {
+        targetAcademicLevel = String(choice.targetAcademicLevel ?? item.targetAcademicLevel ?? '').trim();
+        if (!targetAcademicLevel || targetAcademicLevel === item.academicLevel) {
+          throw badRequest(`Indiquez un niveau universitaire supérieur pour ${item.studentName}.`);
+        }
+      } else if (choice.decision === 'promoted') {
+        targetClassId = String(choice.targetClassId ?? item.targetClassId ?? '').trim();
+        if (!targetClassId || targetClassId === item.classId
+            || !get('SELECT id FROM classes WHERE id = ? AND school_id = ?', targetClassId, schoolId)) {
+          throw badRequest(`Choisissez une autre classe de destination valide pour ${item.studentName}.`);
+        }
+      }
+      finalDecisions.push({
+        item,
+        decision: choice.decision,
+        targetClassId,
+        targetAcademicLevel,
+        reason: choice.reason?.trim() || null,
+      });
+    }
+  }
+
+  for (const entry of finalDecisions) {
+    const { item, decision, reason } = entry;
+    const student = get(
+      `SELECT id, school_id AS schoolId, student_type AS studentType, class_id AS classId,
+              program_id AS programId, academic_level AS academicLevel, status
+         FROM students WHERE id = ? AND school_id = ?`,
+      item.studentId, schoolId,
+    );
+    if (!student || student.status !== 'actif') {
+      throw badRequest(`L'élève ${item.studentName} n'est plus dans le périmètre de la délibération.`);
+    }
+    const sourceClassId = student.classId;
+    const sourceLevel = item.sourceLevel;
+    let targetClassId = decision === 'repeat' ? sourceClassId : entry.targetClassId;
+    let targetLevel = decision === 'repeat' ? sourceLevel : null;
+    if (decision === 'promoted' && item.studentType !== 'etudiant') {
+      const targetClass = get('SELECT id, level FROM classes WHERE id = ? AND school_id = ?', targetClassId, schoolId);
+      if (!targetClass) throw badRequest(`La classe de destination de ${item.studentName} n'appartient pas à cet établissement.`);
+      targetLevel = targetClass.level;
+      run('UPDATE students SET class_id = ?, updated_at = ? WHERE id = ? AND school_id = ?',
+        targetClassId, decidedAt, student.id, schoolId);
+    } else if (decision === 'promoted' && item.studentType === 'etudiant') {
+      targetLevel = entry.targetAcademicLevel;
+      run('UPDATE students SET academic_level = ?, updated_at = ? WHERE id = ? AND school_id = ?',
+        targetLevel, decidedAt, student.id, schoolId);
+    } else if (decision === 'graduated') {
+      targetClassId = null;
+      targetLevel = null;
+      run("UPDATE students SET status = 'diplome', updated_at = ? WHERE id = ? AND school_id = ?",
+        decidedAt, student.id, schoolId);
+    }
+    const savedAverage = Number(item.average);
+    run(
+      `INSERT INTO student_promotions (
+        id, school_id, student_id, academic_year, source_class_id, target_class_id,
+        source_level, target_level, source_program_id, source_academic_level,
+        target_academic_level, average, average_on_scale, scale, passing_threshold,
+        decision, method, reason, decided_by, decided_at, created_at, updated_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      uid('prm'), schoolId, student.id, range.year, sourceClassId, targetClassId,
+      sourceLevel, targetLevel, student.programId, student.academicLevel,
+      decision === 'promoted' && student.studentType === 'etudiant' ? entry.targetAcademicLevel : student.academicLevel,
+      Number.isFinite(savedAverage) ? savedAverage : null, item.averageOnScale,
+      item.scale, item.threshold, decision, settings.mode, reason, actorId,
+      decidedAt, decidedAt, decidedAt,
+    );
+  }
+
+  run(
+    `INSERT INTO promotion_closures (id, school_id, academic_year, mode, student_count, closed_by, closed_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?)`,
+    uid('pcl'), schoolId, range.year, settings.mode, finalDecisions.length, actorId, decidedAt,
+  );
+  return { academicYear: range.year, mode: settings.mode, studentCount: finalDecisions.length, closedAt: decidedAt };
+  });
+}
+
 router.post('/promotions/close', asyncHandler(async (req, res) => {
   requirePromotionManager(req.user);
   const data = parseBody(z.object({
@@ -447,127 +575,7 @@ router.post('/promotions/close', asyncHandler(async (req, res) => {
   const range = academicYearRange(data.academicYear);
   if (!range) throw badRequest('Année scolaire invalide. Utilisez le format 2025-2026.');
   const schoolId = schoolIdOf(req.user);
-  const decidedAt = now();
-  const result = withPromotionTransaction(() => {
-    if (get('SELECT id FROM promotion_closures WHERE school_id = ? AND academic_year = ?', schoolId, range.year)) {
-      throw badRequest(`L'année scolaire ${range.year} est déjà clôturée. Les décisions sont définitives.`);
-    }
-    const settings = promotionSettingsFor(schoolId);
-    const context = promotionContext({ schoolId, academicYear: range.year, mode: settings.mode });
-    if (!context.items.length) throw badRequest('Aucun élève actif à faire passer pour cette année scolaire.');
-
-    const finalDecisions = [];
-    if (settings.mode === 'automatic') {
-      if (data.decisions?.length) throw badRequest('Le mode automatique calcule les décisions à partir des moyennes finales.');
-      const blocked = context.items.filter((item) => !item.canPromoteAutomatically);
-      if (blocked.length) {
-        const names = blocked.slice(0, 8).map((item) => `${item.studentName}${item.reason ? ` (${item.reason})` : ''}`).join('; ');
-        throw badRequest(`Clôture automatique impossible : ${blocked.length} élève(s) ont des résultats incomplets ou une progression non définie. ${names}`);
-      }
-      for (const item of context.items) {
-        finalDecisions.push({
-          item,
-          decision: item.suggestedDecision,
-          targetClassId: item.suggestedDecision === 'promoted' ? item.targetClassId : null,
-          targetAcademicLevel: item.suggestedDecision === 'promoted' ? item.targetAcademicLevel : null,
-          reason: item.suggestedDecision === 'promoted' || item.suggestedDecision === 'graduated'
-            ? 'Décision automatique selon la moyenne annuelle et le seuil de réussite de l’établissement.'
-            : 'Redoublement automatique : moyenne annuelle inférieure au seuil de réussite.',
-        });
-      }
-    } else {
-      const submitted = data.decisions ?? [];
-      const byStudent = new Map(submitted.map((decision) => [decision.studentId, decision]));
-      if (byStudent.size !== submitted.length || byStudent.size !== context.items.length
-          || context.items.some((item) => !byStudent.has(item.studentId))) {
-        throw badRequest('La délibération manuelle doit contenir une décision pour chaque élève actif, sans doublon.');
-      }
-      const incomplete = context.items.filter((item) => !item.canDecide);
-      if (incomplete.length) {
-        const names = incomplete.slice(0, 8).map((item) => `${item.studentName}${item.reason ? ` (${item.reason})` : ''}`).join('; ');
-        throw badRequest(`Délibération impossible : les résultats annuels sont incomplets pour ${incomplete.length} élève(s). ${names}`);
-      }
-      for (const item of context.items) {
-        const choice = byStudent.get(item.studentId);
-        let targetClassId = null;
-        let targetAcademicLevel = null;
-        if (choice.decision === 'promoted' && item.studentType === 'etudiant') {
-          targetAcademicLevel = String(choice.targetAcademicLevel ?? item.targetAcademicLevel ?? '').trim();
-          if (!targetAcademicLevel || targetAcademicLevel === item.academicLevel) {
-            throw badRequest(`Indiquez un niveau universitaire supérieur pour ${item.studentName}.`);
-          }
-        } else if (choice.decision === 'promoted') {
-          targetClassId = String(choice.targetClassId ?? item.targetClassId ?? '').trim();
-          if (!targetClassId || targetClassId === item.classId
-              || !get('SELECT id FROM classes WHERE id = ? AND school_id = ?', targetClassId, schoolId)) {
-            throw badRequest(`Choisissez une autre classe de destination valide pour ${item.studentName}.`);
-          }
-        }
-        finalDecisions.push({
-          item,
-          decision: choice.decision,
-          targetClassId,
-          targetAcademicLevel,
-          reason: choice.reason?.trim() || null,
-        });
-      }
-    }
-
-    for (const entry of finalDecisions) {
-      const { item, decision, reason } = entry;
-      const student = get(
-        `SELECT id, school_id AS schoolId, student_type AS studentType, class_id AS classId,
-                program_id AS programId, academic_level AS academicLevel, status
-           FROM students WHERE id = ? AND school_id = ?`,
-        item.studentId, schoolId,
-      );
-      if (!student || student.status !== 'actif') {
-        throw badRequest(`L'élève ${item.studentName} n'est plus dans le périmètre de la délibération.`);
-      }
-      const sourceClassId = student.classId;
-      const sourceLevel = item.sourceLevel;
-      let targetClassId = decision === 'repeat' ? sourceClassId : entry.targetClassId;
-      let targetLevel = decision === 'repeat' ? sourceLevel : null;
-      if (decision === 'promoted' && item.studentType !== 'etudiant') {
-        const targetClass = get('SELECT id, level FROM classes WHERE id = ? AND school_id = ?', targetClassId, schoolId);
-        if (!targetClass) throw badRequest(`La classe de destination de ${item.studentName} n'appartient pas à cet établissement.`);
-        targetLevel = targetClass.level;
-        run('UPDATE students SET class_id = ?, updated_at = ? WHERE id = ? AND school_id = ?',
-          targetClassId, decidedAt, student.id, schoolId);
-      } else if (decision === 'promoted' && item.studentType === 'etudiant') {
-        targetLevel = entry.targetAcademicLevel;
-        run('UPDATE students SET academic_level = ?, updated_at = ? WHERE id = ? AND school_id = ?',
-          targetLevel, decidedAt, student.id, schoolId);
-      } else if (decision === 'graduated') {
-        targetClassId = null;
-        targetLevel = null;
-        run("UPDATE students SET status = 'diplome', updated_at = ? WHERE id = ? AND school_id = ?",
-          decidedAt, student.id, schoolId);
-      }
-      const savedAverage = Number(item.average);
-      run(
-        `INSERT INTO student_promotions (
-          id, school_id, student_id, academic_year, source_class_id, target_class_id,
-          source_level, target_level, source_program_id, source_academic_level,
-          target_academic_level, average, average_on_scale, scale, passing_threshold,
-          decision, method, reason, decided_by, decided_at, created_at, updated_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-        uid('prm'), schoolId, student.id, range.year, sourceClassId, targetClassId,
-        sourceLevel, targetLevel, student.programId, student.academicLevel,
-        decision === 'promoted' && student.studentType === 'etudiant' ? entry.targetAcademicLevel : student.academicLevel,
-        Number.isFinite(savedAverage) ? savedAverage : null, item.averageOnScale,
-        item.scale, item.threshold, decision, settings.mode, reason, req.user.id,
-        decidedAt, decidedAt, decidedAt,
-      );
-    }
-
-    run(
-      `INSERT INTO promotion_closures (id, school_id, academic_year, mode, student_count, closed_by, closed_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?)`,
-      uid('pcl'), schoolId, range.year, settings.mode, finalDecisions.length, req.user.id, decidedAt,
-    );
-    return { academicYear: range.year, mode: settings.mode, studentCount: finalDecisions.length, closedAt: decidedAt };
-  });
+  const result = closePromotionYear({ schoolId, range, submitted: data.decisions ?? [], actorId: req.user.id });
   recordAudit({
     req, action: 'passage.annee_cloturee', entity: 'promotion_closure',
     entityId: `${schoolId}:${result.academicYear}`,
