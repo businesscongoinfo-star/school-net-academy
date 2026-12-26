@@ -349,7 +349,10 @@ export function NationalExamsPanel({ canWrite, canGrade = canWrite, canManagePar
                   <td data-label={__snaT('Candidats')}>{item.candidateCount ?? 0}</td>
                   <td data-label={__snaT('Actions')} className="ne-actions" onClick={(event) => event.stopPropagation()}>
                     {canWrite && item.status === 'inscriptions' && (
-                      <Button size="sm" onClick={() => setStatus(item.id, 'fermee')}>{__snaT('Fermer les inscriptions')}</Button>
+                      <>
+                        <Button size="sm" onClick={() => setStatus(item.id, 'fermee')}>{__snaT('Fermer les inscriptions')}</Button>
+                        <Button size="sm" variant="primary" onClick={() => setStatus(item.id, 'publiee')}>{__snaT('Publier les résultats')}</Button>
+                      </>
                     )}
                     {canWrite && item.status === 'fermee' && (
                       <>

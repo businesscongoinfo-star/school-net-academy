@@ -391,6 +391,30 @@ try {
     assert.equal(gone.status, 404);
   });
 
+  await checkAsync('publishing from open registrations makes results visible at once; a student without a result is reported as not entered', async () => {
+    const reopen = await call('PATCH', `/api/national-exams/sessions/${sessionId}/status`, 'manager', { status: 'inscriptions' });
+    assert.equal(reopen.status, 200);
+    const list = await call('GET', `/api/national-exams/sessions/${sessionId}/candidates`, 'manager');
+    const noResult = list.json.candidates.find((row) => row.matricule === 'BAC-A-004');
+    assert.ok(noResult, 'BAC-A-004 is registered');
+    const published = await call('PATCH', `/api/national-exams/sessions/${sessionId}/status`, 'manager', { status: 'publiee' });
+    assert.equal(published.status, 200, JSON.stringify(published.json));
+    assert.equal(published.json.session.availability, 'active');
+    const visible = await call('GET', '/api/public/national-exams/sessions?country=CG');
+    assert.equal(visible.json.sessions[0].consultable, true);
+    const shown = await call('POST', '/api/public/national-exams/lookup', null, { sessionId, candidateCode: codeA1, matricule: 'BAC-A-001' });
+    assert.equal(shown.json.published, true);
+    assert.equal(shown.json.result.average, 15);
+    const pending = await call('POST', '/api/public/national-exams/lookup', null, { sessionId, candidateCode: noResult.candidateCode, matricule: 'BAC-A-004' });
+    assert.equal(pending.status, 200);
+    assert.equal(pending.json.published, false);
+    assert.equal(pending.json.reason, 'saisie');
+    const withdrawn = await call('PATCH', `/api/national-exams/sessions/${sessionId}/status`, 'manager', { status: 'fermee' });
+    assert.equal(withdrawn.status, 200);
+    const hidden = await call('POST', '/api/public/national-exams/lookup', null, { sessionId, candidateCode: codeA1, matricule: 'BAC-A-001' });
+    assert.equal(hidden.json.reason, 'publication');
+  });
+
   const isolated = all('SELECT school_id AS schoolId FROM national_exam_candidates').every((row) => ['exam-a', 'exam-b'].includes(row.schoolId));
   if (!isolated) { failures += 1; console.error('  ✘ isolement des candidats'); } else console.log('  ✔ candidates carry a school boundary');
 } finally {

@@ -136,10 +136,15 @@ export function candidateLookupOf({ sessionId, candidateCode, matricule }) {
     examYear: row.examYear,
     countryName: row.countryName,
   };
-  const published = row.status === PUBLISHED && row.availability === AVAILABLE && row.average !== null && row.average !== undefined;
+  const sessionOpen = row.status === PUBLISHED && row.availability === AVAILABLE;
+  const hasResult = row.average !== null && row.average !== undefined;
+  const published = sessionOpen && hasResult;
+  // reason : 'saisie' = note pas encore entrée pour cet élève ; 'publication' = examen pas encore publié.
+  const reason = published ? null : (sessionOpen ? 'saisie' : 'publication');
   return {
     student,
     published,
+    reason,
     result: published ? { ...student, average: row.average, decision: row.decision, mention: mentionOf(row.average, row.passing) } : null,
   };
 }
@@ -234,9 +239,12 @@ router.patch('/sessions/:id/status', requirePlatform('owner', 'manager'), asyncH
     if (!count) throw conflict('Saisissez au moins un résultat avant de publier.');
   }
   const at = now();
-  run('UPDATE national_exam_sessions SET status = ?, published_at = ?, updated_at = ? WHERE id = ?',
-    status, status === PUBLISHED ? at : null, at, session.id);
-  recordAudit({ req, action: 'examen_national.statut', entity: 'national_exam_session', entityId: session.id, before: { status: session.status }, after: { status } });
+  // Publier rend les résultats consultables tout de suite : l'examen passe « active ».
+  const availability = status === PUBLISHED ? AVAILABLE : (session.availability ?? 'attente');
+  run('UPDATE national_exam_sessions SET status = ?, published_at = ?, availability = ?, updated_at = ? WHERE id = ?',
+    status, status === PUBLISHED ? at : null, availability, at, session.id);
+  recordAudit({ req, action: 'examen_national.statut', entity: 'national_exam_session', entityId: session.id,
+    before: { status: session.status, availability: session.availability ?? 'attente' }, after: { status, availability } });
   res.json({ session: sessionPayload(sessionOrThrow(session.id)) });
 }));
 
