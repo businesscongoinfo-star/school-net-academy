@@ -1,6 +1,6 @@
 # Fabrique le fichier AAB (Google Play) à partir du manifeste android/twa-manifest.json.
 #
-# Lancement : onglet « Actions » > « Android AAB (Google Play) » > « Run workflow ».
+# Lancement : onglet « Actions » > « Android AAB (Google Play) » > « Run workflow » (manuel uniquement).
 # Secrets à créer dans les paramètres du dépôt (Settings > Secrets and variables > Actions) :
 #   ANDROID_KEYSTORE_BASE64   contenu du fichier de clé, encodé en base64 (une seule ligne)
 #   ANDROID_KEYSTORE_PASSWORD mot de passe du fichier de clé
@@ -10,11 +10,6 @@ name: Android AAB (Google Play)
 
 on:
   workflow_dispatch:
-  push:
-    branches: [arena/ccb67a6c-school-net-academy]
-    paths:
-      - ".github/workflows/android-aab.yml"
-      - "android/twa-manifest.json"
 
 permissions:
   contents: read
