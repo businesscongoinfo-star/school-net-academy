@@ -1,7 +1,7 @@
 import crypto from 'node:crypto';
 import { Router } from 'express';
 import { z } from 'zod';
-import { all, db, get, run, now, uid } from '../db.js';
+import { all, db, get, run, now, uid, markDirty } from '../db.js';
 import {
   verifyPassword, hashPassword, digestPasswordResetToken, createSession, destroySession, sessionCookie, clearCookie, requireAuth, parseCookies,
   createMfaTicket, readMfaTicket, revokeAllSessions, sessionEpochOf, mfaLoginCookie, clearMfaLoginCookie,
@@ -81,6 +81,15 @@ function userForLogin(identifier) {
     JOIN users u ON u.id=a.user_id AND u.role='student' AND u.tenant_id=a.school_id
     JOIN students s ON s.id=a.student_id AND s.school_id=a.school_id
     WHERE lower(a.login_id)=? LIMIT 1`, identifier);
+}
+
+/** Code d'accès en attente pour un compte élève (null si aucun ou table absente). */
+function studentCodeState(userId) {
+  try {
+    return get('SELECT access_code_expires_at AS expiresAt, access_code_used_at AS usedAt FROM student_accounts WHERE user_id = ?', userId) ?? null;
+  } catch {
+    return null;
+  }
 }
 
 function isParentManagedStudent(userId) {
@@ -229,6 +238,23 @@ router.post('/login', asyncHandler(async (req, res) => {
       && (!studentPortalEnabled() || !studentIdentity(db, user.id))) {
     recordLogin(user, req, 'echec', 'fiche scolaire ou lien inactif');
     throw new HttpError(403, 'La fiche scolaire ou l’accès individuel est suspendu. Contactez votre parent ou votre établissement.');
+  }
+  // Code d'accès donné par le parent : valable 48 h, consommé à la première
+  // connexion réussie (l'enfant doit alors choisir son mot de passe).
+  if (user.role === 'student' && Number(user.must_change_password) === 1) {
+    const codeState = studentCodeState(user.id);
+    if (codeState?.expiresAt) {
+      if (Date.parse(codeState.expiresAt) <= Date.now()) {
+        recordLogin(user, req, 'echec', 'code d’accès expiré');
+        throw new HttpError(401, 'Ce code d’accès a expiré. Demandez un nouveau code à votre parent.');
+      }
+      if (codeState.usedAt) {
+        recordLogin(user, req, 'echec', 'code d’accès déjà utilisé');
+        throw new HttpError(401, 'Ce code d’accès a déjà servi. Demandez un nouveau code à votre parent.');
+      }
+      run('UPDATE student_accounts SET access_code_used_at = ? WHERE user_id = ?', now(), user.id);
+      markDirty();
+    }
   }
   clearAttempts(limit);
 

@@ -1353,9 +1353,13 @@ function ParentChildAccount({
 }) {
   const queryClient = useQueryClient();
   const toast = useToast();
+  const language = useLanguage();
+  const tr = (text: string, values?: Readonly<Record<string, string | number>>) => translate(language, text, values);
   const [credentials, setCredentials] = useState<ChildAccessLinkResult | null>(null);
   const [error, setError] = useState('');
   const [confirmSuspend, setConfirmSuspend] = useState(false);
+  const [accessCode, setAccessCode] = useState<{ code: string; loginId: string; expiresAt: string } | null>(null);
+  const [copied, setCopied] = useState(false);
   const childAccess = access;
 
   function saveAccess(next: NonNullable<StudentDetail['childAccess']>) {
@@ -1374,6 +1378,18 @@ function ParentChildAccount({
       toast.success('Accès individuel créé', `Un lien personnel a été préparé pour ${studentName}.`);
     },
     onError: (err) => setError(err instanceof Error ? err.message : 'Impossible de créer cet accès.'),
+  });
+  const issueCode = useMutation({
+    mutationFn: () => post<{ code: string; loginId: string; expiresAt: string; childAccess: NonNullable<StudentDetail['childAccess']> }>(
+      `/students/${studentId}/child-access/code`, {},
+    ),
+    onSuccess: (result) => {
+      setError(''); setCopied(false);
+      setAccessCode({ code: result.code, loginId: result.loginId, expiresAt: result.expiresAt });
+      saveAccess(result.childAccess);
+      toast.success('Code d’accès créé', `Donnez le code à ${studentName}. Il est valable 48 heures.`);
+    },
+    onError: (err) => setError(err instanceof Error ? err.message : 'Impossible de créer le code d’accès.'),
   });
   const toggle = useMutation({
     mutationFn: (enabled: boolean) => patch<{ childAccess: NonNullable<StudentDetail['childAccess']> }>(
@@ -1396,7 +1412,7 @@ function ParentChildAccount({
     },
     onError: (err) => setError(err instanceof Error ? err.message : 'Impossible de réinitialiser le mot de passe.'),
   });
-  const busy = create.isPending || toggle.isPending || reset.isPending;
+  const busy = create.isPending || toggle.isPending || reset.isPending || issueCode.isPending;
   const statusLabel = !childAccess?.available ? 'Fonctionnalité indisponible'
     : childAccess.status === 'actif' ? 'Accès actif'
       : childAccess.status === 'non_cree' ? 'Aucun accès créé'
@@ -1421,11 +1437,17 @@ function ParentChildAccount({
         <p className="small muted mt-12">Le portail individuel n’est pas activé pour le moment. Contactez l’établissement si vous souhaitez demander cet accès.</p>
       ) : childAccess.status === 'non_cree' ? (
         <div className="stack gap-8 mt-12">
-          <p className="small muted">Vous recevrez un identifiant propre à l’enfant et un lien personnel pour qu’il choisisse son mot de passe. Vous pourrez ensuite suspendre l’accès ou générer un nouveau lien depuis cette fiche.</p>
-          <Button variant="primary" icon={KeyRound} loading={create.isPending}
-            disabled={busy || studentStatus !== 'actif'} onClick={() => { setError(''); create.mutate(); }}>
-            Accorder un accès individuel
-          </Button>
+          <p className="small muted">Créez un code d’accès : votre enfant s’en sert avec son identifiant pour entrer dans son espace, puis choisit son mot de passe.</p>
+          <div className="row gap-8 wrap">
+            <Button variant="primary" icon={KeyRound} loading={issueCode.isPending}
+              disabled={busy || studentStatus !== 'actif'} onClick={() => { setError(''); issueCode.mutate(); }}>
+              Générer un code d’accès
+            </Button>
+            <Button variant="secondary" icon={KeyRound} loading={create.isPending}
+              disabled={busy || studentStatus !== 'actif'} onClick={() => { setError(''); create.mutate(); }}>
+              Envoyer un lien personnel
+            </Button>
+          </div>
           {studentStatus !== 'actif' && <p className="tiny muted">La fiche scolaire doit être active pour autoriser la connexion.</p>}
         </div>
       ) : childAccess.status === 'a_verifier' ? (
@@ -1436,6 +1458,11 @@ function ParentChildAccount({
           {childAccess.lastLoginAt && <p className="tiny muted">Dernière connexion : {relativeTime(childAccess.lastLoginAt)}</p>}
           {childAccess.status === 'fiche_inactive' && <p className="small" style={{ color: 'var(--danger-700, #b42318)' }}>L’accès est bloqué tant que la fiche scolaire est suspendue ou inactive.</p>}
           <div className="row gap-8 wrap">
+            <Button size="sm" variant="primary" icon={KeyRound} loading={issueCode.isPending}
+              disabled={busy || !childAccess.loginId || studentStatus !== 'actif' || !childAccess.enabled}
+              onClick={() => { setError(''); issueCode.mutate(); }}>
+              Nouveau code d’accès
+            </Button>
             <Button size="sm" variant="secondary" icon={KeyRound} loading={reset.isPending}
               disabled={busy || !childAccess.loginId || studentStatus !== 'actif'} onClick={() => { setError(''); reset.mutate(); }}>
               Nouveau lien d’accès
@@ -1452,6 +1479,29 @@ function ParentChildAccount({
       )}
 
       {error && <p role="alert" className="form-alert mt-12">{error}</p>}
+
+      {accessCode && <div className="callout success stack gap-8 mt-16" role="status">
+        <div>
+          <strong>Code d’accès de l’enfant</strong>
+          <p className="tiny">{tr('Donnez ce code et l’identifiant ci-dessous à {name} sur la page de connexion. Le code est valable jusqu’au {date} et ne sert qu’une fois : son premier mot de passe le remplace.', {
+            name: studentName,
+            date: new Date(accessCode.expiresAt).toLocaleString('fr-FR', { dateStyle: 'medium', timeStyle: 'short' }),
+          })}</p>
+        </div>
+        <div className="access-code-box">
+          <span className="tiny muted">Identifiant</span>
+          <code>{accessCode.loginId}</code>
+          <span className="tiny muted">Code</span>
+          <code className="access-code-value">{accessCode.code}</code>
+        </div>
+        <div className="row gap-8 wrap">
+          <Button size="sm" variant="secondary" onClick={() => {
+            void navigator.clipboard?.writeText(`Identifiant : ${accessCode.loginId}\nCode d’accès : ${accessCode.code}`)
+              .then(() => setCopied(true)).catch(() => setCopied(false));
+          }}>{copied ? 'Copié' : 'Copier'}</Button>
+          <Button size="sm" variant="ghost" onClick={() => setAccessCode(null)}>Masquer le code</Button>
+        </div>
+      </div>}
 
       {credentials && <div className="callout success stack gap-8 mt-16">
         <div>

@@ -7618,3 +7618,88 @@ a.media-support-name:hover { text-decoration: underline; }
   .bulletin-signed-marks { justify-content: stretch; }
   .bulletin-signed-mark { width: 100%; }
 }
+
+/* ---------- Accueil famille : en-tête bleu, pastille, bandeau, raccourcis ---------- */
+.home-app {
+  background: #fff; border: 1px solid var(--line); border-radius: 22px; overflow: hidden;
+  box-shadow: var(--shadow-xs); margin-bottom: 18px;
+}
+.home-head {
+  display: flex; align-items: center; gap: 12px; padding: 20px 18px 26px;
+  background: linear-gradient(135deg, #22449a 0%, #1a3478 60%, #142a63 100%); color: #fff;
+}
+.home-avatar {
+  width: 46px; height: 46px; border-radius: 50%; background: #fff; color: #1a3478;
+  display: grid; place-items: center; font-weight: 700; font-size: 18px; flex: none;
+}
+.home-hello { font-size: 19px; font-weight: 700; letter-spacing: -0.02em; overflow-wrap: anywhere; }
+.home-sub { font-size: 12.5px; opacity: 0.82; margin-top: 2px; }
+.home-urgent {
+  display: flex; align-items: center; gap: 10px; margin: -14px 14px 0; padding: 10px 12px;
+  background: #fff; border-radius: 14px; color: var(--ink-900); text-decoration: none;
+  font-size: 13.5px; font-weight: 600; box-shadow: 0 8px 20px -12px rgba(16, 46, 69, 0.45);
+  position: relative; min-width: 0;
+}
+.home-urgent > span:first-of-type { min-width: 0; overflow-wrap: anywhere; }
+.home-urgent-cta {
+  margin-left: auto; flex: none; background: #f5c542; color: #1d2b4f;
+  padding: 4px 12px; border-radius: 999px; font-size: 12px; font-weight: 700;
+}
+.home-banner {
+  display: flex; align-items: flex-start; gap: 12px; margin: 14px; padding: 14px;
+  border-radius: 16px; background: linear-gradient(120deg, #eef3ff, #f8fbff); border: 1px solid #d7e2fa;
+  color: #1a3478;
+}
+.home-banner strong { color: var(--ink-900); font-size: 14px; }
+.home-banner p { color: var(--ink-500, #5b6b7a); margin-top: 3px; }
+.home-banner-link {
+  flex: none; align-self: center; font-size: 12.5px; font-weight: 700; color: #fff;
+  background: #1a3478; border-radius: 999px; padding: 7px 12px; text-decoration: none;
+}
+.home-children { display: flex; gap: 14px; padding: 0 14px 14px; overflow-x: auto; scrollbar-width: thin; }
+.home-child {
+  display: flex; flex-direction: column; align-items: center; gap: 6px; min-width: 64px;
+  color: var(--ink-900); text-decoration: none; font-size: 12px; font-weight: 600;
+}
+.home-grid {
+  display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; padding: 4px 14px 16px;
+}
+.home-tile {
+  display: flex; flex-direction: column; align-items: center; gap: 8px; min-width: 0;
+  padding: 12px 4px; border-radius: 16px; background: #f4f7fb; color: var(--ink-900);
+  text-decoration: none; text-align: center; font-size: 11.5px; font-weight: 600; line-height: 1.25;
+  overflow-wrap: anywhere; transition: transform 0.12s ease, background 0.12s ease;
+}
+.home-tile:hover { background: #e9efff; transform: translateY(-1px); }
+.home-tile:focus-visible, .home-urgent:focus-visible, .home-child:focus-visible, .home-banner-link:focus-visible {
+  outline: 3px solid #f5c542; outline-offset: 2px;
+}
+.home-tile-icon {
+  width: 42px; height: 42px; border-radius: 13px; background: #fff; color: #1a3478;
+  display: grid; place-items: center; box-shadow: 0 4px 12px -8px rgba(16, 46, 69, 0.5);
+}
+.home-tile:nth-child(4n+2) .home-tile-icon { color: #0f766e; }
+.home-tile:nth-child(4n+3) .home-tile-icon { color: #b45309; }
+.home-tile:nth-child(4n+4) .home-tile-icon { color: #6d28d9; }
+@media (min-width: 900px) {
+  .home-grid { grid-template-columns: repeat(8, minmax(0, 1fr)); padding: 4px 18px 20px; }
+  .home-head { padding: 22px 22px 28px; }
+  .home-urgent, .home-banner, .home-children { margin-left: 18px; margin-right: 18px; }
+  .home-children { padding-left: 18px; padding-right: 18px; }
+}
+@media (max-width: 360px) {
+  .home-grid { gap: 8px; padding: 4px 10px 14px; }
+  .home-tile { font-size: 10.5px; padding: 10px 2px; }
+  .home-tile-icon { width: 36px; height: 36px; border-radius: 11px; }
+}
+
+.access-code-box {
+  display: grid; grid-template-columns: auto 1fr; gap: 6px 14px; align-items: center;
+  background: #fff; border: 1px dashed #9bb3e6; border-radius: 14px; padding: 12px 14px;
+}
+.access-code-box code { font-size: 15px; overflow-wrap: anywhere; }
+.access-code-box .access-code-value { font-size: 22px; font-weight: 700; letter-spacing: 0.12em; }
+@media (max-width: 420px) {
+  .access-code-box { grid-template-columns: 1fr; }
+  .access-code-box .access-code-value { font-size: 20px; }
+}

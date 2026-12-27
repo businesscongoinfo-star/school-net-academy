@@ -78,6 +78,7 @@ export function ParentDashboard() {
       institutionMode === 'early_childhood' ? 'Accueil & enfants'
         : isUniversity ? (institutionMode === 'university' ? 'Université' : 'Institut')
           : 'Formation') });
+  const urgentCount = (data?.upcomingDues ?? []).length;
   const nextDue = (data?.upcomingDues ?? [])
     .filter((due) => due.dueDate)
     .sort((a, b) => String(a.dueDate).localeCompare(String(b.dueDate)))[0];
@@ -98,38 +99,58 @@ export function ParentDashboard() {
         title={dashboardTitle}
         subtitle={`${today.charAt(0).toUpperCase()}${today.slice(1)} · ${t(data?.term ?? 'Trimestre en cours')}`}
         actions={<div className="row gap-8 wrap">
-          <Link to="/ecoles" className="btn btn-secondary"><UserPlus size={15} /> {t('Demander l’inscription d’un enfant')}</Link>
           <Button icon={RefreshCw} loading={isFetching} onClick={() => refetch()}>{t("Actualiser")}</Button>
         </div>}
       />
 
-      <div className="callout info" style={{ marginBottom: 16 }}>
-        <UserPlus size={17} />
-        <div>
-          <strong>{t('Ajouter un enfant à mon espace')}</strong>
-          <p className="small" style={{ margin: '4px 0 0' }}>
-            {t('Choisissez son établissement dans l’annuaire et envoyez la demande avec la même adresse e-mail que ce compte. Après acceptation et inscription par l’établissement, sa fiche sera rattachée automatiquement à votre espace, sans remplacer votre mot de passe.')}
-          </p>
+      <section className="home-app" aria-label={t('Accueil famille')}>
+        <div className="home-head">
+          <div className="home-avatar" aria-hidden="true">{(user?.name ?? '?').charAt(0).toUpperCase()}</div>
+          <div className="grow" style={{ minWidth: 0 }}>
+            <div className="home-hello">{t(greeting())}, {user?.name.split(' ')[0]}</div>
+            <div className="home-sub">{`${today.charAt(0).toUpperCase()}${today.slice(1)}`}</div>
+          </div>
         </div>
-      </div>
 
-      {shortcuts.length > 0 && (
-        <Card className="card-pad dash-launchpad">
-          <SectionHead title={t("Raccourcis")} action={<span className="small muted">{t('Actions fréquentes : {count}', { count: shortcuts.length })}</span>} />
-          <div className="dash-shortcuts">
-            {shortcuts.map((shortcut) => (
-              <Link key={shortcut.to} to={shortcut.to} className="dash-shortcut">
-                <span className="dash-shortcut-icon"><shortcut.icon size={16} /></span>
-                <span className="grow">
-                  <strong>{t(shortcut.label)}</strong>
-                  <span className="tiny muted">{t(shortcut.hint)}</span>
-                </span>
-                <ArrowRight size={14} className="dash-shortcut-arrow" />
+        <Link to={urgentCount > 0 ? '/app/paiements' : '/app/annonces'} className="home-urgent">
+          <Bell size={16} aria-hidden="true" />
+          <span>{urgentCount > 0
+            ? t('{count} échéance(s) à suivre', { count: urgentCount })
+            : t('Aucune action urgente')}</span>
+          <span className="home-urgent-cta">{urgentCount > 0 ? t('Voir') : t('Annonces')}</span>
+        </Link>
+
+        <div className="home-banner">
+          <UserPlus size={18} aria-hidden="true" />
+          <div className="grow" style={{ minWidth: 0 }}>
+            <strong>{t('Ajouter un enfant à mon espace')}</strong>
+            <p className="tiny">{t('Choisissez son établissement et envoyez la demande avec la même adresse e-mail que ce compte.')}</p>
+          </div>
+          <Link to="/ecoles" className="home-banner-link">{t('Demander')}</Link>
+        </div>
+
+        {children.length > 0 && (
+          <div className="home-children" aria-label={t('Mes enfants')}>
+            {children.map((child) => (
+              <Link key={child.id} to={`/app/mes-enfants?enfant=${encodeURIComponent(child.id)}`} className="home-child">
+                <Avatar name={`${child.firstName} ${child.lastName}`} color={child.studentType === 'etudiant' ? '#7c3aed' : '#1d3f8f'} />
+                <span>{child.firstName}</span>
               </Link>
             ))}
           </div>
-        </Card>
-      )}
+        )}
+
+        {shortcuts.length > 0 && (
+          <nav className="home-grid" aria-label={t('Raccourcis')}>
+            {shortcuts.slice(0, 8).map((shortcut) => (
+              <Link key={shortcut.to} to={shortcut.to} className="home-tile">
+                <span className="home-tile-icon"><shortcut.icon size={20} aria-hidden="true" /></span>
+                <span>{t(shortcut.label)}</span>
+              </Link>
+            ))}
+          </nav>
+        )}
+      </section>
 
       {isError && (
         <Card className="card-pad">
@@ -141,44 +162,6 @@ export function ParentDashboard() {
           />
         </Card>
       )}
-
-      <section className="hello-card">
-        <h2>{t(greeting())}, {user?.name.split(' ')[0]} 👋</h2>
-        <p>{t(isEarlyChildhood
-          ? 'Suivez l’accueil, les présences, les repas et les informations transmises pour vos enfants.'
-          : isUniversity
-            ? 'Suivez les études supérieures, les résultats, les échéances et les informations de vos étudiants.'
-            : isTraining
-              ? 'Suivez la formation, les évaluations, les échéances et les informations de vos apprenants.'
-              : 'La scolarité de vos enfants en un coup d’œil : résultats, présences et paiements.')}</p>
-        <div className="hello-stats">
-          <div>
-            <div className="v">{kpis?.children ?? 0}</div>
-            <div className="l">{t(learnerLabel)} {t('inscrits')}</div>
-          </div>
-          {!isEarlyChildhood && hasService('notes') && <div>
-            <div className="v">
-              {formatAverage(kpis?.average ?? null)}
-              <span style={{ fontSize: 12, color: '#8dc2b8' }}>/20</span>
-            </div>
-            <div className="l">{t(isUniversity ? 'Moyenne académique' : 'Moyenne générale')}</div>
-          </div>}
-          {isEarlyChildhood && hasService('presences') && <div>
-            <div className="v">{attendanceAverage === null ? '—' : `${attendanceAverage}%`}</div>
-            <div className="l">{t('Assiduité récente')}</div>
-          </div>}
-          {hasService('paiements') && <div>
-            <div className="v">{formatMoney(kpis?.pending ?? 0, true)}</div>
-            <div className="l">{t('Reste à régler · {type}', { type: feeLabel })}</div>
-          </div>}
-          {hasService('paiements') && nextDue && (
-            <div>
-              <div className="v">{formatDate(nextDue.dueDate)}</div>
-              <div className="l">{t('Prochaine échéance · {amount}', { amount: formatMoney(nextDue.amount, true) })}</div>
-            </div>
-          )}
-        </div>
-      </section>
 
       <div className="grid grid-4 mt-16">
         <StatCard label={t('Mes {learners}', { learners: learnerLabel.toLowerCase() })} icon={Users} loading={isLoading} value={String(kpis?.children ?? 0)}

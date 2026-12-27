@@ -30,6 +30,15 @@ export function createStudentInvitationTables(db) {
   if (!accountColumns.includes('login_id')) db.exec('ALTER TABLE student_accounts ADD COLUMN login_id TEXT');
   db.exec(`CREATE UNIQUE INDEX IF NOT EXISTS idx_student_accounts_login
     ON student_accounts(lower(login_id)) WHERE login_id IS NOT NULL AND trim(login_id) <> ''`);
+  // Code d'accès donné par le parent : mot de passe provisoire à usage unique,
+  // valable 48 h. NULL = aucun code en attente.
+  if (!accountColumns.includes('access_code_expires_at')) {
+    db.exec('ALTER TABLE student_accounts ADD COLUMN access_code_expires_at TEXT');
+  }
+  // Date de la première connexion réussie avec le code (usage unique).
+  if (!accountColumns.includes('access_code_used_at')) {
+    db.exec('ALTER TABLE student_accounts ADD COLUMN access_code_used_at TEXT');
+  }
 }
 
 const digest = (token) => crypto.createHash('sha256').update(token).digest('hex');

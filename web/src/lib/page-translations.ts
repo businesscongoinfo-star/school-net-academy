@@ -6,6 +6,20 @@ import { LANDING_TRANSLATIONS } from './landing-translations';
 
 /** Traductions statiques des pages de gestion, des dossiers et de l’annuaire. */
 export const PAGE_TRANSLATIONS: Record<string, UiTranslation> = {
+  "Donnez ce code et l’identifiant ci-dessous à {name} sur la page de connexion. Le code est valable jusqu’au {date} et ne sert qu’une fois : son premier mot de passe le remplace.": ["Give this code and the login ID below to {name} on the sign-in page. The code is valid until {date} and can be used only once: the first password chosen replaces it.", "Mpe {name} msimbo huu na kitambulisho hapo chini kwenye ukurasa wa kuingia. Msimbo ni halali hadi {date} na unaweza kutumika mara moja tu: nenosiri la kwanza lililochaguliwa linaubadilisha.", "أعطِ {name} هذا الرمز ومعرّف الدخول أدناه في صفحة تسجيل الدخول. الرمز صالح حتى {date} ويُستخدم مرة واحدة فقط: تحل محله كلمة المرور الأولى التي يختارها.", "Dê a {name} este código e o identificador abaixo na página de login. O código é válido até {date} e só pode ser usado uma vez: a primeira senha escolhida o substitui."],
+  "Accueil famille": ["Family home", "Nyumbani kwa familia", "الصفحة الرئيسية للأسرة", "Início da família"],
+  "{count} échéance(s) à suivre": ["{count} payment(s) to follow up", "Malipo {count} ya kufuatilia", "{count} استحقاق للمتابعة", "{count} vencimento(s) a acompanhar"],
+  "Aucune action urgente": ["No urgent action", "Hakuna hatua ya dharura", "لا توجد إجراءات عاجلة", "Nenhuma ação urgente"],
+  "Choisissez son établissement et envoyez la demande avec la même adresse e-mail que ce compte.": ["Choose their school and send the request with the same e-mail address as this account.", "Chagua shule yake kisha tuma ombi kwa anwani ile ile ya barua pepe ya akaunti hii.", "اختر مدرسته وأرسل الطلب بعنوان البريد الإلكتروني نفسه لهذا الحساب.", "Escolha a escola dele e envie o pedido com o mesmo e-mail desta conta."],
+  "Demander": ["Request", "Omba", "طلب", "Pedir"],
+
+  "Générer un code d’accès": ["Generate an access code", "Tengeneza msimbo wa ufikiaji", "إنشاء رمز وصول", "Gerar um código de acesso"],
+  "Envoyer un lien personnel": ["Send a personal link", "Tuma kiungo binafsi", "إرسال رابط شخصي", "Enviar um link pessoal"],
+  "Nouveau code d’accès": ["New access code", "Msimbo mpya wa ufikiaji", "رمز وصول جديد", "Novo código de acesso"],
+  "Créez un code d’accès : votre enfant s’en sert avec son identifiant pour entrer dans son espace, puis choisit son mot de passe.": ["Create an access code: your child uses it with their login ID to enter their space, then chooses a password.", "Tengeneza msimbo wa ufikiaji: mtoto wako atautumia pamoja na kitambulisho chake cha kuingia kufungua nafasi yake, kisha achague nenosiri.", "أنشئ رمز وصول: يستخدمه طفلك مع معرّف الدخول الخاص به للدخول إلى مساحته، ثم يختار كلمة المرور.", "Crie um código de acesso: a criança o usa com o identificador de login para entrar no seu espaço e depois escolhe uma senha."],
+  "Code d’accès de l’enfant": ["Child’s access code", "Msimbo wa ufikiaji wa mtoto", "رمز وصول الطفل", "Código de acesso da criança"],
+  "Masquer le code": ["Hide code", "Ficha msimbo", "إخفاء الرمز", "Ocultar código"],
+
   // Examens nationaux : session, inscriptions, résultats publics
   // Offres : retrait du SMS par offre (même prix)
   "SMS de l’offre": ["Offer SMS", "SMS ya ofa", "رسائل SMS للعرض", "SMS da oferta"],

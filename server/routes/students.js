@@ -2,7 +2,7 @@ import { Router } from 'express';
 import { publicAppUrl } from '../env.js';
 import { z } from 'zod';
 import { all, get, run, now, uid, db, markDirty } from '../db.js';
-import { randomBytes } from 'node:crypto';
+import { randomBytes, randomInt } from 'node:crypto';
 import { hashPassword, revokeAllSessions } from '../auth.js';
 import { issueAccessLink, deliverAccessLink } from '../access-links.js';
 import { parseBody, asyncHandler, notFound, conflict, parentScope, schoolScope, schoolIdOf, termNow, forbidden, badRequest } from '../helpers.js';
@@ -551,6 +551,9 @@ router.get('/:id', asyncHandler(async (req, res) => {
     : 'NULL AS tuitionFee, NULL AS programFee,';
   const student = get(
     `SELECT s.photo_url AS photo, s.photo_thumb AS photoThumb, s.*, s.student_type AS studentType,
+            s.first_name AS firstName, s.last_name AS lastName, s.birth_date AS birthDate, s.class_id AS classId,
+            s.guardian_name AS guardianName, s.guardian_phone AS guardianPhone, s.guardian_email AS guardianEmail,
+            s.enrolled_at AS enrolledAt, s.program_id AS programId, s.academic_level AS academicLevel,
             s.student_email AS studentEmail, c.name AS className, c.level, ${feeColumns}
             p.name AS programName, p.degree, f.name AS facultyName,
             school_tenant.name AS schoolName, t.first_name || ' ' || t.last_name AS mainTeacher
@@ -753,6 +756,79 @@ router.post('/:id/child-access/reset-password', asyncHandler(async (req, res) =>
     accessLink,
     emailDelivery: delivery.emailDelivery,
     smsDelivery: delivery.smsDelivery,
+  });
+}));
+
+/** Code d'accès donné par le parent à l'enfant : 8 caractères sans ambiguïté
+ * (pas de 0/O, 1/I/L), valable 48 h, à usage unique (le premier mot de passe
+ * choisi par l'enfant le remplace). Le code n'est ni journalisé ni renvoyé par
+ * e-mail : le parent le lit à l'écran et le transmet lui-même. */
+const ACCESS_CODE_ALPHABET = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
+const ACCESS_CODE_TTL_MS = 48 * 60 * 60 * 1000;
+function newAccessCode() {
+  let code = '';
+  for (let i = 0; i < 8; i += 1) code += ACCESS_CODE_ALPHABET[randomInt(ACCESS_CODE_ALPHABET.length)];
+  return code;
+}
+
+/** Le parent génère (ou remplace) le code d'accès de l'enfant : crée le compte si besoin. */
+router.post('/:id/child-access/code', asyncHandler(async (req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
+  parseBody(z.object({}).strict(), req.body);
+  let student = parentChildStudent(req, req.params.id);
+  requireChildAccessFeature(student);
+  const code = newAccessCode();
+  const displayCode = `${code.slice(0, 4)}-${code.slice(4)}`;
+  const expiresAt = new Date(Date.now() + ACCESS_CODE_TTL_MS).toISOString();
+  const timestamp = now();
+  let loginId;
+  let created = false;
+  db.exec('BEGIN IMMEDIATE');
+  try {
+    student = parentChildStudent(req, req.params.id);
+    requireChildAccessFeature(student);
+    const account = get(`SELECT a.user_id,a.login_id,u.role,u.tenant_id,u.status FROM student_accounts a
+      JOIN users u ON u.id=a.user_id WHERE a.student_id=? AND a.school_id=?`, student.id, student.school_id);
+    if (account) {
+      if (account.role !== 'student' || account.tenant_id !== student.school_id || !account.login_id) {
+        throw notFound('Aucun accès individuel géré par le parent n’est associé à cette fiche.');
+      }
+      if (account.status !== 'actif') throw conflict('Rétablissez d’abord l’accès individuel avant de générer un code.');
+      loginId = account.login_id;
+      run(`UPDATE users SET password_hash=?,must_change_password=1,updated_at=? WHERE id=? AND role='student' AND tenant_id=?`,
+        hashPassword(displayCode), timestamp, account.user_id, student.school_id);
+      run('UPDATE student_accounts SET access_code_expires_at=?,access_code_used_at=NULL WHERE user_id=?', expiresAt, account.user_id);
+      revokeAllSessions(account.user_id);
+    } else {
+      loginId = childLoginIdentifier(student.matricule);
+      if (get('SELECT student_id FROM student_accounts WHERE lower(login_id)=?', loginId.toLowerCase())) {
+        throw conflict('Cet identifiant est déjà attribué. Contactez le secrétariat pour vérifier le matricule.');
+      }
+      const userId = uid('usr');
+      run(`INSERT INTO users(id,email,password_hash,name,role,tenant_id,home_tenant_id,status,created_at,updated_at,created_by,must_change_password)
+        VALUES(?,?,?,?,'student',?,?,'actif',?,?,?,1)`,
+      userId, `child+${userId}@students.schoolnet.invalid`, hashPassword(displayCode),
+      `${student.firstName} ${student.lastName}`.trim(), student.school_id, student.school_id, timestamp, timestamp, req.user.id);
+      run(`INSERT INTO student_accounts(student_id,user_id,school_id,login_id,created_at,access_code_expires_at)
+        VALUES(?,?,?,?,?,?)`, student.id, userId, student.school_id, loginId, timestamp, expiresAt);
+      created = true;
+    }
+    db.exec('COMMIT');
+  } catch (error) {
+    try { db.exec('ROLLBACK'); } catch { /* transaction déjà fermée */ }
+    throw error;
+  }
+  markDirty();
+  recordAudit({
+    req, action: created ? 'student.child_access_created' : 'student.child_access_code_issued',
+    entity: 'student', entityId: student.id,
+    after: { schoolId: student.school_id, loginId, status: 'actif', codeExpiresAt: expiresAt },
+  });
+  res.status(201).json({
+    code: displayCode,
+    loginId,
+    expiresAt,
+    childAccess: childAccessState(student),
   });
 }));
 

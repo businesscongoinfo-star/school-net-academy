@@ -9,6 +9,12 @@ type DashboardTranslation = readonly [en: string, sw: string, ar: string, pt: st
 type TranslatedLanguage = Exclude<PublicLanguage, 'fr'>;
 
 export const DASHBOARD_TRANSLATIONS: Record<string, DashboardTranslation> = {
+  'Accueil famille': ['Family home', 'Nyumbani kwa familia', 'الصفحة الرئيسية للأسرة', 'Início da família'],
+  '{count} échéance(s) à suivre': ['{count} payment(s) to follow up', 'Malipo {count} ya kufuatilia', '{count} استحقاق للمتابعة', '{count} vencimento(s) a acompanhar'],
+  'Aucune action urgente': ['No urgent action', 'Hakuna hatua ya dharura', 'لا توجد إجراءات عاجلة', 'Nenhuma ação urgente'],
+  'Choisissez son établissement et envoyez la demande avec la même adresse e-mail que ce compte.': ['Choose their school and send the request with the same e-mail address as this account.', 'Chagua shule yake kisha tuma ombi kwa anwani ile ile ya barua pepe ya akaunti hii.', 'اختر مدرسته وأرسل الطلب بعنوان البريد الإلكتروني نفسه لهذا الحساب.', 'Escolha a escola dele e envie o pedido com o mesmo e-mail desta conta.'],
+  'Demander': ['Request', 'Omba', 'طلب', 'Pedir'],
+
   // Navigation, état de page et rôles
   'Tableau de bord': ['Dashboard', 'Dashibodi', 'لوحة التحكم', 'Painel'],
   'Actualiser': ['Refresh', 'Onyesha upya', 'تحديث', 'Atualizar'],
