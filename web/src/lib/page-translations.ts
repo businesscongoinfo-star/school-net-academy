@@ -6,6 +6,7 @@ import { LANDING_TRANSLATIONS } from './landing-translations';
 
 /** Traductions statiques des pages de gestion, des dossiers et de l’annuaire. */
 export const PAGE_TRANSLATIONS: Record<string, UiTranslation> = {
+  "School Net Academy": ["School Net Academy", "School Net Academy", "School Net Academy", "School Net Academy"],
   "Alertes hors de l’application": ["Alerts outside the app", "Arifa nje ya programu", "التنبيهات خارج التطبيق", "Alertas fora do aplicativo"],
   "Activées sur cet appareil : la sonnerie retentit même lorsque l’application est fermée.": ["On for this device: the ringtone sounds even when the app is closed.", "Zimewashwa kwenye kifaa hiki: mlio unalia hata programu ikiwa imefungwa.", "مفعّلة على هذا الجهاز: يرنّ الجرس حتى عند إغلاق التطبيق.", "Ativadas neste aparelho: o toque soa mesmo com o aplicativo fechado."],
   "Recevez une alerte système même lorsque l’application est fermée. Le message est générique : aucun nom ni montant n’apparaît sur l’écran verrouillé.": ["Get a system alert even when the app is closed. The message is generic: no name or amount appears on the lock screen.", "Pokea arifa ya mfumo hata programu ikiwa imefungwa. Ujumbe ni wa jumla: hakuna jina wala kiasi kinachoonekana kwenye skrini iliyofungwa.", "تلقَّ تنبيهًا من النظام حتى عند إغلاق التطبيق. الرسالة عامة: لا يظهر أي اسم أو مبلغ على شاشة القفل.", "Receba um alerta do sistema mesmo com o aplicativo fechado. A mensagem é genérica: nenhum nome ou valor aparece na tela bloqueada."],
