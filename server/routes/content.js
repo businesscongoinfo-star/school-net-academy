@@ -187,7 +187,7 @@ const partnersSchema = z.array(z.object({
 })).max(30);
 
 const SECTION_SCHEMAS = {
-  branding: z.object({ logoUrl: z.union([z.literal(''), assetUrl]) }),
+  branding: z.object({ logoUrl: z.union([z.literal(''), assetUrl]), iconUrl: z.union([z.literal(''), assetUrl]).optional() }),
   social: z.object({ facebook: httpsUrl, instagram: httpsUrl, linkedin: httpsUrl, youtube: httpsUrl, tiktok: httpsUrl, x: httpsUrl }).strict(),
   video: videoSchema,
   hero: heroSchema, stats: statsSchema, partners: partnersSchema, illustrations: illustrationsSchema,
@@ -211,7 +211,7 @@ adminRouter.put('/', requireAuth, requireWriter, asyncHandler(async (req, res) =
   const saved = [];
   sections.forEach((section) => {
     const data = parseBody(SECTION_SCHEMAS[section], body[section]);
-    const urls = section === 'branding' ? [data.logoUrl]
+    const urls = section === 'branding' ? [data.logoUrl, data.iconUrl]
       : section === 'video' ? [data.posterUrl]
         : section === 'partners' ? data.map((item) => item.logoUrl)
           : section === 'illustrations' ? data.map((item) => item.src) : [];
