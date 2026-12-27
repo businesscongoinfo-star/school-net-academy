@@ -183,6 +183,8 @@ export function AppShell() {
   useEffect(() => {
     const off = onPaymentRequired(() => {
       if (location.pathname.startsWith('/app/abonnement')) return;
+      // Seule la direction peut renouveler : l'équipe voit l'écran d'accès suspendu (AccessGate).
+      if (user?.role !== 'admin') return;
       toast.error(
         'Abonnement requis',
         'Votre essai est terminé ou votre compte est suspendu : choisissez une offre pour rouvrir votre espace.',
@@ -190,7 +192,7 @@ export function AppShell() {
       navigate('/app/abonnement', { replace: true });
     });
     return () => { off(); };
-  }, [location.pathname, navigate, toast]);
+  }, [location.pathname, navigate, toast, user?.role]);
 
   // Indicateur réseau : prévient sans interrompre le travail en cours.
   useEffect(() => {

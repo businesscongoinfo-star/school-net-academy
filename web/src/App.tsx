@@ -216,11 +216,27 @@ function PasswordChangeGate({ children }: { children: ReactNode }) {
 
 /** Redirige vers l'espace d'abonnement dès que l'essai est terminé ou l'accès bloqué. */
 function AccessGate({ children }: { children: ReactNode }) {
-  const { user } = useAuth();
+  const { user, logout } = useAuth();
+  const language = useLanguage();
   const { pathname } = useLocation();
   const blocked = Boolean(user?.access?.blocked);
   const allowed = pathname === '/app/abonnement' || pathname === '/app/parametres';
-  if (blocked && !allowed) return <Navigate to="/app/abonnement" replace />;
+  if (blocked && !allowed) {
+    // La direction peut renouveler depuis l'espace d'abonnement. L'équipe, elle,
+    // ne peut pas payer : on lui affiche l'état réel au lieu d'une page d'abonnement inaccessible.
+    if (user?.role === 'admin') return <Navigate to="/app/abonnement" replace />;
+    return (
+      <div className="page access-blocked-page" role="alert">
+        <div className="callout warning stack gap-12">
+          <strong>{translate(language, 'Abonnement requis')}</strong>
+          <p>{translate(language, 'L’accès de l’équipe est suspendu jusqu’au renouvellement de l’abonnement. Les familles gardent leur espace.')}</p>
+          <div>
+            <button type="button" className="btn btn-secondary" onClick={() => { void logout(); }}>{translate(language, 'Se déconnecter')}</button>
+          </div>
+        </div>
+      </div>
+    );
+  }
   return <>{children}</>;
 }
 
