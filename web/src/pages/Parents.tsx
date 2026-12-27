@@ -489,7 +489,7 @@ export function Parents() {
               return (
                 <div key={request.id} className="card-pad" style={{ border: '1px solid var(--line, #e5e7eb)', borderRadius: 12 }}>
                   <div className="row gap-10" style={{ alignItems: 'flex-start', flexWrap: 'wrap' }}>
-                    <Avatar name={request.name} color="#0f766e" size="sm" />
+                    <Avatar name={request.name} color="#1d4390" size="sm" />
                     <div className="grow" style={{ minWidth: 200 }}>
                       <strong>{request.name}</strong>
                       <div className="small muted">{request.email}{request.phone ? ` · ${request.phone}` : ''}</div>
@@ -816,7 +816,7 @@ export function Parents() {
             {profileParent.children.length ? <div className="stack gap-8">
               {profileParent.children.map((child) => <Card key={child.id} className="card-pad">
                 <div className="row gap-10" style={{ alignItems: 'center' }}>
-                  <Avatar name={childLabel(child)} color="#0f766e" size="sm" />
+                  <Avatar name={childLabel(child)} color="#1d4390" size="sm" />
                   <div className="grow">
                     <strong>{childLabel(child)}</strong>
                     <div className="tiny muted">{child.className ?? child.level ?? t('Classe non renseignée')} · {child.matricule}</div>

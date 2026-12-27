@@ -21,7 +21,7 @@ import {
 import { ConfirmDialog, Modal } from '../components/overlays';
 import { useToast } from '../components/toast';
 
-const PALETTE = ['#0f766e', '#1d4ed8', '#b45309', '#6d28d9', '#15803d', '#0e7490', '#be123c', '#a16207'];
+const PALETTE = ['#1d4390', '#1d4ed8', '#b45309', '#6d28d9', '#15803d', '#0e7490', '#be123c', '#a16207'];
 
 type FormState = {
   title: string; subject: string; level: string; teacherId: string; status: string;
@@ -403,7 +403,7 @@ export function Courses() {
             <article className="course-card" key={course.id}>
               <div className={course.coverUrl ? 'course-cover has-image' : 'course-cover'}
                 style={course.coverUrl
-                  ? { backgroundImage: `linear-gradient(160deg, rgba(10,31,27,0.35), rgba(10,31,27,0.78)), url("${course.coverUrl}")` }
+                  ? { backgroundImage: `linear-gradient(160deg, rgba(11,26,51,0.35), rgba(11,26,51,0.78)), url("${course.coverUrl}")` }
                   : { background: `linear-gradient(135deg, ${color}, ${color}dd)` }}>
                 <div>
                   <div className="subject">{__snaT(course.subject)}</div>
@@ -520,7 +520,7 @@ export function Courses() {
                   onClick={() => setForm({ ...form, color })}
                   aria-label={__snaT('Couleur {color}', { color })}
                   style={{
-                    width: 30, height: 30, borderRadius: 9, background: color, border: form.color === color ? '3px solid #0a1f1b' : '3px solid transparent',
+                    width: 30, height: 30, borderRadius: 9, background: color, border: form.color === color ? '3px solid #0b1a33' : '3px solid transparent',
                     outline: form.color === color ? '2px solid #fff' : 'none', outlineOffset: -4,
                   }}
                 />

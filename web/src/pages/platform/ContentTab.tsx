@@ -329,7 +329,7 @@ export function ContentTab({ canWrite, canManageBrand, canManageContacts, canMan
                   </Field>
                   <Field label={__snaT("Logo du partenaire")} hint={__snaT("Choisir une photo sur votre appareil ou renseigner une URL HTTPS.")}>
                     <div className="stack gap-8">
-                      {partner.logoUrl && <img src={partner.logoUrl} alt={__snaT('Aperçu du logo {name}', { name: partner.name })} style={{ width: 76, height: 76, objectFit: 'contain', background: '#f2f7f5', borderRadius: 8 }} />}
+                      {partner.logoUrl && <img src={partner.logoUrl} alt={__snaT('Aperçu du logo {name}', { name: partner.name })} style={{ width: 76, height: 76, objectFit: 'contain', background: '#f2f4f7', borderRadius: 8 }} />}
                       <label className={`content-image-picker${!canWrite || uploading ? ' is-disabled' : ''}`}>
                         <ImagePlus size={16} /> {__snaT(uploading ? 'Préparation de la photo…' : 'Choisir une photo dans la galerie ou les dossiers')}
                         <input type="file" accept="image/jpeg,image/png,image/webp" disabled={!canWrite || uploading} aria-label={__snaT('Choisir le logo du partenaire {number}', { number: index + 1 })} onChange={(e) => { void pickLogo(e.target.files?.[0], index); e.target.value = ''; }} />

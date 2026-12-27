@@ -58,7 +58,7 @@ export function ReceiptDocument({ receipt }: { receipt: ReceiptDocumentData }) {
         fontSize: 13,
         fontOptions: 'bold',
         textMargin: 5,
-        lineColor: '#123a32',
+        lineColor: '#131e39',
         background: '#ffffff',
         width: 1.7,
         height: 58,
@@ -91,7 +91,7 @@ export function ReceiptDocument({ receipt }: { receipt: ReceiptDocumentData }) {
           <svg ref={barcodeRef} className="receipt-linear-barcode" role="img" aria-label={`Code-barres du reçu ${receipt.number}`} />
           {barcodeError && <small role="status" className="receipt-document-error">{barcodeError}</small>}
         </div>
-        <div className="receipt-verification"><div className="receipt-qr">{receipt.verificationToken ? <QRCodeSVG value={verifyUrl} size={112} level="M" marginSize={2} bgColor="#ffffff" fgColor="#123a32" title="Code QR de vérification du reçu" /> : <QrCode size={48} />}</div><div><strong>Authentifier ce reçu</strong><p>Scannez ce QR pour vérifier le numéro, le montant, l’établissement et le statut du paiement.</p><a href={verifyUrl} target="_blank" rel="noreferrer">Ouvrir la vérification publique</a></div><span className="receipt-check-seal" aria-label="Émis par School Net Academy">SN<br />✓</span></div>
+        <div className="receipt-verification"><div className="receipt-qr">{receipt.verificationToken ? <QRCodeSVG value={verifyUrl} size={112} level="M" marginSize={2} bgColor="#ffffff" fgColor="#131e39" title="Code QR de vérification du reçu" /> : <QrCode size={48} />}</div><div><strong>Authentifier ce reçu</strong><p>Scannez ce QR pour vérifier le numéro, le montant, l’établissement et le statut du paiement.</p><a href={verifyUrl} target="_blank" rel="noreferrer">Ouvrir la vérification publique</a></div><span className="receipt-check-seal" aria-label="Émis par School Net Academy">SN<br />✓</span></div>
       </div>
       <footer className="receipt-document-foot"><span>{refunded ? 'Paiement remboursé : ce reçu ne certifie plus un règlement actif.' : 'Document émis automatiquement après confirmation du paiement.'}</span><div><Button variant="primary" size="sm" icon={Printer} onClick={() => window.print()}>Imprimer / enregistrer en PDF</Button></div></footer>
     </section>

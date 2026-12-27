@@ -389,7 +389,7 @@ export function Team() {
                 return (
                   <div key={request.id} className="card-pad" style={{ border: '1px solid var(--line, #e5e7eb)', borderRadius: 12 }}>
                     <div className="row gap-10" style={{ alignItems: 'flex-start', flexWrap: 'wrap' }}>
-                      <Avatar name={request.name} color="#0f766e" size="sm" />
+                      <Avatar name={request.name} color="#1d4390" size="sm" />
                       <div className="grow" style={{ minWidth: 200 }}>
                         <strong>{request.name}</strong>
                         <div className="small muted">{request.email}{request.phone ? ` · ${request.phone}` : ''}</div>
@@ -526,7 +526,7 @@ export function Team() {
                     <tr key={member.id}>
                       <td>
                         <div className="row gap-10">
-                          <Avatar name={member.name} color={member.avatarColor ?? '#0f766e'} size="sm" />
+                          <Avatar name={member.name} color={member.avatarColor ?? '#1d4390'} size="sm" />
                           <div>
                             <div className="row gap-6">
                               <strong>{member.name}</strong>

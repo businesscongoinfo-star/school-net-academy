@@ -40,7 +40,7 @@ export function SignaturePad({
     context.moveTo(current.x, current.y);
     context.lineCap = 'round';
     context.lineJoin = 'round';
-    context.strokeStyle = '#12332d';
+    context.strokeStyle = '#131c32';
     context.lineWidth = 7;
   }
 

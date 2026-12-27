@@ -1016,7 +1016,7 @@ function DataPanel() {
         </div>
         <p className="tiny muted">{<StaticText source={"La sauvegarde réunit les données scolaires, financières, documents et réglages de votre établissement. Les mots de passe, secrets MFA, sessions, jetons d’accès, liens de paiement actifs, codes de vérification, identifiants OAuth et corps des messages sortants sont exclus par sécurité."} />}</p>
 
-        <div className="callout" style={{ borderColor: 'var(--primary, #0f766e)' }}>
+        <div className="callout" style={{ borderColor: 'var(--primary, #1d4390)' }}>
           <Database size={16} />
           <div className="grow">
             <strong>{<StaticText source={"Mes données sont-elles vraiment enregistrées ?"} />}</strong>

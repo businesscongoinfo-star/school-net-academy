@@ -189,7 +189,7 @@ export function Classes() {
               </div>
 
               <div className="row gap-10">
-                <Avatar name={cls.teacherName ?? 'Non assigné'} size="sm" color={cls.teacherName ? colorFor(cls.teacherName) : '#a6b5b1'} />
+                <Avatar name={cls.teacherName ?? 'Non assigné'} size="sm" color={cls.teacherName ? colorFor(cls.teacherName) : '#a9b6c9'} />
                 <div className="grow" style={{ minWidth: 0 }}>
                   <div className="small strong truncate">{cls.teacherName ?? 'Titulaire à désigner'}</div>
                   <div className="tiny muted">{<StaticText source={"Enseignant titulaire"} />}</div>

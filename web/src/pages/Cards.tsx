@@ -565,7 +565,7 @@ export function Cards() {
           quel dans l'image et le PDF téléchargés. */}
       {selectedLive && (
         <div className="offscreen" aria-hidden style={{ position: 'fixed', left: -10000, top: 0 }}>
-          <QRCodeCanvas ref={qrRef} value={verifyUrl} size={720} level="M" bgColor="#ffffff" fgColor="#081b17" marginSize={0} />
+          <QRCodeCanvas ref={qrRef} value={verifyUrl} size={720} level="M" bgColor="#ffffff" fgColor="#080e1b" marginSize={0} />
         </div>
       )}
 

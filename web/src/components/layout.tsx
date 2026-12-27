@@ -183,6 +183,8 @@ export function AppShell() {
   useEffect(() => {
     const off = onPaymentRequired(() => {
       if (location.pathname.startsWith('/app/abonnement')) return;
+      // Seule la direction peut renouveler : l'équipe voit l'écran d'accès suspendu (AccessGate).
+      if (user?.role !== 'admin') return;
       toast.error(
         'Abonnement requis',
         'Votre essai est terminé ou votre compte est suspendu : choisissez une offre pour rouvrir votre espace.',
@@ -190,7 +192,7 @@ export function AppShell() {
       navigate('/app/abonnement', { replace: true });
     });
     return () => { off(); };
-  }, [location.pathname, navigate, toast]);
+  }, [location.pathname, navigate, toast, user?.role]);
 
   // Indicateur réseau : prévient sans interrompre le travail en cours.
   useEffect(() => {
@@ -291,7 +293,7 @@ export function AppShell() {
       <aside className={clsx('sidebar', sidebarOpen && 'open')}>
         <div className="sidebar-brand">
           <Logo />
-          <button className="icon-btn mobile-toggle" style={{ marginLeft: 'auto', color: '#a9cbc4' }} onClick={() => setSidebarOpen(false)} aria-label="Fermer le menu" data-sna-i18n-aria-label={"Fermer le menu"}>
+          <button className="icon-btn mobile-toggle" style={{ marginLeft: 'auto', color: '#aab4ca' }} onClick={() => setSidebarOpen(false)} aria-label="Fermer le menu" data-sna-i18n-aria-label={"Fermer le menu"}>
             <X size={18} />
           </button>
         </div>
@@ -368,7 +370,7 @@ export function AppShell() {
             </div>
             <button
               className="icon-btn"
-              style={{ color: '#7fada4', width: 30, height: 30 }}
+              style={{ color: '#808dac', width: 30, height: 30 }}
               onClick={handleLogout}
               aria-label="Se déconnecter" data-sna-i18n-aria-label={"Se déconnecter"}
               title="Se déconnecter" data-sna-i18n-title={"Se déconnecter"}

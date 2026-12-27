@@ -164,6 +164,8 @@ async function completeLogin(user, req, res, { method = 'mot de passe', recovery
       staffPermissions: user.staff_role ? staffPermissionsOf(user.staff_role) : null,
       mustChangePassword: Number(user.must_change_password) === 1,
       tenant,
+      // Le client lit `user.access` (garde d'abonnement) : on l'expose aussi dans l'objet utilisateur.
+      access: accessStateFor(user, tenant ? tenantOf(user) : null),
     },
     access: accessStateFor(user, tenant ? tenantOf(user) : null),
     expiresAt,
@@ -378,9 +380,10 @@ router.get('/me', requireAuth, (req, res) => {
   const { token, ...user } = req.user;
   void token;
   const tenant = user.tenantId ? tenantOf(user) : null;
+  const access = accessStateFor(user, tenant);
   res.json({
-    user: { ...user, tenant: tenantPublic(tenant) },
-    access: accessStateFor(user, tenant),
+    user: { ...user, tenant: tenantPublic(tenant), access },
+    access,
   });
 });
 

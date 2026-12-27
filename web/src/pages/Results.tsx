@@ -165,7 +165,7 @@ function VerifyMark({ url, code }: { url: string; code: string }) {
     try {
       JsBarcode(barcodeRef.current, code, {
         format: 'CODE128', displayValue: false, height: 30, width: 1.5, margin: 0,
-        background: 'transparent', lineColor: '#14211f',
+        background: 'transparent', lineColor: '#141821',
       });
     } catch {
       /* code non encodable : le QR code reste lisible */
@@ -173,7 +173,7 @@ function VerifyMark({ url, code }: { url: string; code: string }) {
   }, [code]);
   return (
     <div className="bulletin-verify">
-      <QRCodeSVG value={url} size={76} level="M" bgColor="#ffffff" fgColor="#14211f" />
+      <QRCodeSVG value={url} size={76} level="M" bgColor="#ffffff" fgColor="#141821" />
       <svg ref={barcodeRef} className="bulletin-barcode" />
       <span className="bulletin-verify-code">{code}</span>
       <span className="bulletin-verify-hint">Vérification en ligne</span>

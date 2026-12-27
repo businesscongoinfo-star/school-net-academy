@@ -127,15 +127,15 @@ export function Reports() {
           onClone: (clonedDocument) => {
             const style = clonedDocument.createElement('style');
             style.textContent = `
-              .report-document { width: 1100px !important; max-width: none !important; margin: 0 !important; padding: 0 !important; background: #fff !important; color: #14251f !important; }
+              .report-document { width: 1100px !important; max-width: none !important; margin: 0 !important; padding: 0 !important; background: #fff !important; color: #141925 !important; }
               .report-document .page-head { display: none !important; }
               .report-document .print-only { display: block !important; }
               .report-document .no-print { display: none !important; }
-              .report-document .card { background: #fff !important; color: #14251f !important; border: 1px solid #d8e2de !important; box-shadow: none !important; }
+              .report-document .card { background: #fff !important; color: #141925 !important; border: 1px solid #d8dbe2 !important; box-shadow: none !important; }
               .report-document .muted { color: #64746d !important; }
               .report-document .table-wrap { overflow: visible !important; }
-              .report-document .report-print-head { margin: 0 0 14px; padding: 0 0 10px; border-bottom: 2px solid #0f766e; color: #14251f; }
-              .report-document table.table thead th { background: #f1f6f4 !important; color: #14251f !important; }
+              .report-document .report-print-head { margin: 0 0 14px; padding: 0 0 10px; border-bottom: 2px solid #1d4390; color: #141925; }
+              .report-document table.table thead th { background: #f1f3f6 !important; color: #141925 !important; }
             `;
             clonedDocument.head.appendChild(style);
           },
