@@ -82,20 +82,20 @@ export function RevenueChart({ data }: { data: { month: string; total: number }[
         <AreaChart data={localizedData} margin={{ top: 10, right: 8, left: -12, bottom: 0 }}>
           <defs>
             <linearGradient id="revenueFill" x1="0" y1="0" x2="0" y2="1">
-              <stop offset="0%" stopColor="#0f766e" stopOpacity={0.28} />
-              <stop offset="100%" stopColor="#0f766e" stopOpacity={0.02} />
+              <stop offset="0%" stopColor="#1d4390" stopOpacity={0.28} />
+              <stop offset="100%" stopColor="#1d4390" stopOpacity={0.02} />
             </linearGradient>
           </defs>
           <CartesianGrid stroke="#eef2f0" vertical={false} />
-          <XAxis dataKey="month" tickLine={false} axisLine={false} tick={{ fontSize: 11, fill: '#7f918d' }} dy={8} />
+          <XAxis dataKey="month" tickLine={false} axisLine={false} tick={{ fontSize: 11, fill: '#7a8aa3' }} dy={8} />
           <YAxis
             tickLine={false} axisLine={false} width={62}
-            tick={{ fontSize: 11, fill: '#7f918d' }}
+            tick={{ fontSize: 11, fill: '#7a8aa3' }}
             tickFormatter={(value: number) => (value >= 1_000_000 ? `${(value / 1_000_000).toFixed(0)} M` : `${Math.round(value / 1000)} k`)}
           />
-          <Tooltip cursor={{ stroke: '#cfe0dc', strokeWidth: 1 }} content={<MoneyTooltip />} />
+          <Tooltip cursor={{ stroke: '#cfd4e0', strokeWidth: 1 }} content={<MoneyTooltip />} />
           <Area
-            type="monotone" dataKey="total" stroke="#0f766e" strokeWidth={2.4}
+            type="monotone" dataKey="total" stroke="#1d4390" strokeWidth={2.4}
             fill="url(#revenueFill)" dot={false} activeDot={{ r: 4, strokeWidth: 2, stroke: '#fff' }}
           />
         </AreaChart>
@@ -153,10 +153,10 @@ export function LevelBars({ data }: { data: { level: string; total: number }[] }
       <ResponsiveContainer width="100%" height="100%">
         <BarChart data={localizedData} margin={{ top: 10, right: 4, left: -22, bottom: 0 }} barCategoryGap="32%">
           <CartesianGrid stroke="#eef2f0" vertical={false} />
-          <XAxis dataKey="displayLevel" tickLine={false} axisLine={false} tick={{ fontSize: 11, fill: '#7f918d' }} dy={6} />
-          <YAxis tickLine={false} axisLine={false} tick={{ fontSize: 11, fill: '#7f918d' }} allowDecimals={false} />
-          <Tooltip cursor={{ fill: 'rgba(15,118,110,0.06)' }} content={<CountTooltip rowLabel="Élèves" />} />
-          <Bar dataKey="total" fill="#0f766e" radius={[6, 6, 0, 0]} maxBarSize={38} />
+          <XAxis dataKey="displayLevel" tickLine={false} axisLine={false} tick={{ fontSize: 11, fill: '#7a8aa3' }} dy={6} />
+          <YAxis tickLine={false} axisLine={false} tick={{ fontSize: 11, fill: '#7a8aa3' }} allowDecimals={false} />
+          <Tooltip cursor={{ fill: 'rgba(29,67,144,0.06)' }} content={<CountTooltip rowLabel="Élèves" />} />
+          <Bar dataKey="total" fill="#1d4390" radius={[6, 6, 0, 0]} maxBarSize={38} />
         </BarChart>
       </ResponsiveContainer>
     </div>
@@ -182,10 +182,10 @@ export function PresenceChart({ data }: { data: { month: string; presence: numbe
       <ResponsiveContainer width="100%" height="100%">
         <BarChart data={localizedData} margin={{ top: 10, right: 4, left: -24, bottom: 0 }} barCategoryGap="34%">
           <CartesianGrid stroke="#eef2f0" vertical={false} />
-          <XAxis dataKey="month" tickLine={false} axisLine={false} tick={{ fontSize: 11, fill: '#7f918d' }} dy={6} />
-          <YAxis domain={[0, 100]} tickLine={false} axisLine={false} tick={{ fontSize: 11, fill: '#7f918d' }} />
-          <Tooltip cursor={{ fill: 'rgba(15,118,110,0.06)' }} content={<RateTooltip />} />
-          <Bar dataKey="presence" fill="#0f766e" radius={[6, 6, 0, 0]} maxBarSize={40} />
+          <XAxis dataKey="month" tickLine={false} axisLine={false} tick={{ fontSize: 11, fill: '#7a8aa3' }} dy={6} />
+          <YAxis domain={[0, 100]} tickLine={false} axisLine={false} tick={{ fontSize: 11, fill: '#7a8aa3' }} />
+          <Tooltip cursor={{ fill: 'rgba(29,67,144,0.06)' }} content={<RateTooltip />} />
+          <Bar dataKey="presence" fill="#1d4390" radius={[6, 6, 0, 0]} maxBarSize={40} />
         </BarChart>
       </ResponsiveContainer>
     </div>
@@ -203,9 +203,9 @@ export function RiskBars({ data }: { data: { label: string; count: number; tone:
       <ResponsiveContainer width="100%" height="100%">
         <BarChart data={localizedData} layout="vertical" margin={{ top: 4, right: 16, left: 8, bottom: 0 }} barCategoryGap="26%">
           <CartesianGrid stroke="#eef2f0" horizontal={false} />
-          <XAxis type="number" allowDecimals={false} tickLine={false} axisLine={false} tick={{ fontSize: 11, fill: '#7f918d' }} />
-          <YAxis type="category" dataKey="displayLabel" width={72} tickLine={false} axisLine={false} tick={{ fontSize: 11.5, fill: '#5b716c' }} />
-          <Tooltip cursor={{ fill: 'rgba(15,118,110,0.06)' }} content={<CountTooltip />} />
+          <XAxis type="number" allowDecimals={false} tickLine={false} axisLine={false} tick={{ fontSize: 11, fill: '#7a8aa3' }} />
+          <YAxis type="category" dataKey="displayLabel" width={72} tickLine={false} axisLine={false} tick={{ fontSize: 11.5, fill: '#55657d' }} />
+          <Tooltip cursor={{ fill: 'rgba(29,67,144,0.06)' }} content={<CountTooltip />} />
           <Bar dataKey="count" radius={[0, 6, 6, 0]} maxBarSize={26}>
             {data.map((row) => <Cell key={row.label} fill={colors[row.tone] ?? TONES.primary} />)}
           </Bar>

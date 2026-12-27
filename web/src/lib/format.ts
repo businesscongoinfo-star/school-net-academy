@@ -98,7 +98,7 @@ export function initials(name?: string | null): string {
   return `${parts[0][0]}${parts[parts.length - 1][0]}`.toUpperCase();
 }
 
-export const AVATAR_COLORS = ['#0f766e', '#b45309', '#7c3aed', '#1d4ed8', '#be123c', '#15803d', '#0e7490', '#a16207'];
+export const AVATAR_COLORS = ['#1d4390', '#b45309', '#7c3aed', '#1d4ed8', '#be123c', '#15803d', '#0e7490', '#a16207'];
 
 export function colorFor(seed: string, palette = AVATAR_COLORS): string {
   let hash = 0;
@@ -115,7 +115,7 @@ export function ageFrom(birthDate?: string | null): number | null {
 }
 
 export const TONES = {
-  primary: '#0f766e',
+  primary: '#1d4390',
   amber: '#c2740b',
   info: '#1d4ed8',
   violet: '#6d28d9',

@@ -34,8 +34,8 @@ type StudentThread = { id: string; subject: string; status: 'ouvert' | 'ferme'; 
 type StudentMessage = { id: string | null; body: string; authorName: string | null; authorRole: string; mine: boolean; createdAt: string };
 type ThreadDetail = { thread: StudentThread; messages: StudentMessage[]; canReply: boolean };
 const shell: React.CSSProperties = { maxWidth: 1040, margin: '0 auto', padding: '24px 18px 64px' };
-const panel: React.CSSProperties = { background: 'white', border: '1px solid #e4eae8', borderRadius: 16, padding: 20, marginTop: 16 };
-const navButton: React.CSSProperties = { border: '1px solid #dce6e2', borderRadius: 10, padding: '10px 14px', background: 'white', color: '#24413b', fontWeight: 600, cursor: 'pointer' };
+const panel: React.CSSProperties = { background: 'white', border: '1px solid #e4e6ea', borderRadius: 16, padding: 20, marginTop: 16 };
+const navButton: React.CSSProperties = { border: '1px solid #dcdfe6', borderRadius: 10, padding: '10px 14px', background: 'white', color: '#252d40', fontWeight: 600, cursor: 'pointer' };
 const LESSON_KIND_LABEL: Record<string, string> = {
   chapitre: 'Chapitre', lecon: 'Leçon', exercice: 'Exercice', quiz: 'Quiz', ressource: 'Ressource', live: 'Cours en direct',
 };
@@ -191,7 +191,7 @@ export function StudentPortal() {
       <button className="btn btn-secondary" onClick={() => void logout()}>{t('Se déconnecter')}</button>
     </header>
     <nav aria-label={t('Navigation de l’espace étudiant')} style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginTop: 18 }}>
-      {tabs.map(([key, label]) => <button key={key} type="button" onClick={() => setPage(key)} style={{ ...navButton, background: section === key ? '#eaf6f1' : 'white', borderColor: section === key ? '#7ab4a1' : '#dce6e2' }}>{t(label)}</button>)}
+      {tabs.map(([key, label]) => <button key={key} type="button" onClick={() => setPage(key)} style={{ ...navButton, background: section === key ? '#eaeef6' : 'white', borderColor: section === key ? '#7b8cb3' : '#dcdfe6' }}>{t(label)}</button>)}
     </nav>
     {error && <p role="alert">{t(error)}</p>}
     {!data && !error && <p>{t('Chargement de votre espace…')}</p>}
@@ -217,7 +217,7 @@ export function StudentPortal() {
     </section>}
     {data && <>
       {section === 'accueil' && <>
-        <section style={{ ...panel, background: 'linear-gradient(120deg,#eaf6f1,#f7fbf9)' }}>
+        <section style={{ ...panel, background: 'linear-gradient(120deg,#eaeef6,#f7fbf9)' }}>
           <p className="muted">{t('Votre tableau de bord quotidien')}</p><h1>{t('Bonjour {name}', { name: data.student.firstName })}</h1>
           <p>{isSchoolChild
             ? t('Consultez vos cours, vos informations scolaires, vos documents et les annonces de votre établissement.')
@@ -233,19 +233,19 @@ export function StudentPortal() {
           <button type="button" onClick={() => setPage('annonces')} style={panel}><strong>{data.announcements.length}</strong><div>{t('Annonces récentes')}</div></button>
         </div>
         <section style={panel}><h2>{t('Emploi du temps · {day}', { day: t(data.today) })}</h2>
-          {data.todaySchedule.map((item) => <article key={item.id} style={{ borderTop: '1px solid #e4eae8', paddingTop: 12, marginTop: 12 }}>
+          {data.todaySchedule.map((item) => <article key={item.id} style={{ borderTop: '1px solid #e4e6ea', paddingTop: 12, marginTop: 12 }}>
             <strong>{item.startTime}–{item.endTime} · {item.title}</strong><p>{t(item.kind)}{item.room ? ` · ${t('Salle {room}', { room: item.room })}` : ''}{item.programName ? ` · ${t(item.programName)}` : ''}{item.className ? ` · ${t(item.className)}` : ''}</p>
           </article>)}
           {!data.todaySchedule.length && <p>{t('Aucune séance planifiée aujourd’hui.')}</p>}
           <h2>{t('Annonces récentes')}</h2>
-          {data.announcements.slice(0, 3).map((item) => <article key={item.id} style={{ borderTop: '1px solid #e4eae8', paddingTop: 12, marginTop: 12 }}><span style={{ display: 'inline-block', color: '#176b5b', background: '#e9f5f1', borderRadius: 999, padding: '3px 8px', fontSize: 12 }}>{t(item.category === 'communique' ? 'Communiqué' : 'Annonce')}</span><h3>{item.title}</h3><p>{item.body}</p></article>)}
+          {data.announcements.slice(0, 3).map((item) => <article key={item.id} style={{ borderTop: '1px solid #e4e6ea', paddingTop: 12, marginTop: 12 }}><span style={{ display: 'inline-block', color: '#193169', background: '#e9edf5', borderRadius: 999, padding: '3px 8px', fontSize: 12 }}>{t(item.category === 'communique' ? 'Communiqué' : 'Annonce')}</span><h3>{item.title}</h3><p>{item.body}</p></article>)}
           {!data.announcements.length && <p>{t('Aucune annonce publiée pour le moment.')}</p>}
           <button type="button" className="btn btn-secondary" onClick={() => setPage('messages')}>{t('Contacter mon établissement')}</button>
         </section>
       </>}
       {section === 'cours' && <section style={panel}><h1>{t('Mes cours et ressources')}</h1>
         {!data.courses.length && <p>{t('Aucun cours publié pour votre niveau pour le moment.')}</p>}
-        {data.courses.map((course) => <article key={course.id} style={{ borderTop: '1px solid #e4eae8', padding: '16px 0' }}>
+        {data.courses.map((course) => <article key={course.id} style={{ borderTop: '1px solid #e4e6ea', padding: '16px 0' }}>
           {course.coverUrl && <img src={course.coverUrl} alt="" loading="lazy" style={{ display: 'block', width: '100%', maxWidth: 360, aspectRatio: '16 / 9', objectFit: 'cover', borderRadius: 12, marginBottom: 12 }} />}
           <h2>{course.title}</h2><p><strong>{t(course.subject)}</strong></p>{course.description && <p>{course.description}</p>}
           <SupportLinks supports={course.supports} heading="Supports du cours" />
@@ -286,7 +286,7 @@ export function StudentPortal() {
         : <section style={panel}><h1>{t('Mes résultats')}</h1><p>{t('La consultation de vos résultats est fermée ou pas encore ouverte.')}</p></section>)}
       {section === 'documents' && <section style={panel}><h1>{t('Mes documents')}</h1>
         {!data.documents.length && <p>{t('Aucun document personnel ajouté par votre établissement.')}</p>}
-        <div className="stack gap-10">{data.documents.map((document) => <article key={document.id} className="row gap-10" style={{ justifyContent: 'space-between', borderTop: '1px solid #e4eae8', paddingTop: 12 }}>
+        <div className="stack gap-10">{data.documents.map((document) => <article key={document.id} className="row gap-10" style={{ justifyContent: 'space-between', borderTop: '1px solid #e4e6ea', paddingTop: 12 }}>
           <div><strong>{document.title}</strong><p className="tiny muted">{document.fileName} · {Math.ceil(document.size / 1024)} {t('Ko')} · {t(document.source === 'admission' ? 'Dossier d’admission' : 'Document personnel')}</p></div>
           <a className="btn btn-secondary" href={document.url ?? `/api/student-portal/documents/${encodeURIComponent(document.id)}`} target="_blank" rel="noreferrer">{t('Consulter / imprimer séparément')}</a>
         </article>)}</div>
@@ -295,12 +295,12 @@ export function StudentPortal() {
       {section === 'messages' && <section style={panel}><div style={{ display: 'flex', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap', alignItems: 'center' }}><h1>{t('Messages de mon établissement')}</h1><button className="btn btn-primary" onClick={() => setCompose(true)}>{t('Nouveau message')}</button></div>
         {messageError && <p role="alert">{t(messageError)}</p>}
         <div className="grid mobile-stack-grid" style={{ gridTemplateColumns: 'minmax(220px, 300px) 1fr', gap: 16, marginTop: 16 }}>
-          <div className="stack gap-8">{threads.map((item) => <button key={item.id} type="button" onClick={() => setSelected(item.id)} style={{ ...navButton, textAlign: 'left', background: selected === item.id ? '#eaf6f1' : 'white' }}>
+          <div className="stack gap-8">{threads.map((item) => <button key={item.id} type="button" onClick={() => setSelected(item.id)} style={{ ...navButton, textAlign: 'left', background: selected === item.id ? '#eaeef6' : 'white' }}>
             <strong>{item.subject}</strong><div className="tiny muted">{t(item.status === 'ouvert' ? 'En cours' : 'Clôturé')} · {t('{count} message(s)', { count: item.messageCount })}</div><div className="tiny muted">{item.lastMessagePreview ?? ''}</div>
           </button>)}{!threads.length && <p className="muted">{t('Aucune conversation. Vous pouvez écrire à votre établissement.')}</p>}</div>
           <div style={{ minWidth: 0 }}>
             {thread ? <><h2>{thread.thread.subject}</h2><div className="stack gap-10" style={{ maxHeight: 420, overflow: 'auto' }}>
-              {thread.messages.map((message, index) => <article key={message.id ?? `${index}-${message.createdAt}`} style={{ ...panel, marginTop: 0, background: message.mine ? '#eaf6f1' : 'white' }}><strong>{message.mine ? t('Vous') : message.authorName || t('Établissement')}</strong><p style={{ whiteSpace: 'pre-wrap' }}>{message.body}</p></article>)}
+              {thread.messages.map((message, index) => <article key={message.id ?? `${index}-${message.createdAt}`} style={{ ...panel, marginTop: 0, background: message.mine ? '#eaeef6' : 'white' }}><strong>{message.mine ? t('Vous') : message.authorName || t('Établissement')}</strong><p style={{ whiteSpace: 'pre-wrap' }}>{message.body}</p></article>)}
             </div>
             {thread.canReply && <form className="stack gap-8 mt-12" onSubmit={(event) => void sendReply(event)}><label htmlFor="student-reply">{t('Votre réponse')}</label><textarea id="student-reply" className="input" required maxLength={4000} rows={3} value={reply} onChange={(event) => setReply(event.target.value)} /><button className="btn btn-primary" disabled={messageBusy}>{t('Envoyer')}</button></form>}</>
               : <p className="muted">{t('Choisissez une conversation ou démarrez un échange.')}</p>}
@@ -309,7 +309,7 @@ export function StudentPortal() {
       </section>}
       {section === 'annonces' && <section style={panel}><h1>{t('Annonces de mon établissement')}</h1>
         {!data.announcements.length && <p>{t('Aucune annonce publiée pour le moment.')}</p>}
-        {data.announcements.map((item) => <article key={item.id} style={{ borderTop: '1px solid #e4eae8', paddingTop: 12, marginTop: 12 }}><span style={{ display: 'inline-block', color: '#176b5b', background: '#e9f5f1', borderRadius: 999, padding: '3px 8px', fontSize: 12 }}>{t(item.category === 'communique' ? 'Communiqué' : 'Annonce')}</span><h2>{item.title}</h2><p style={{ whiteSpace: 'pre-wrap' }}>{item.body}</p></article>)}
+        {data.announcements.map((item) => <article key={item.id} style={{ borderTop: '1px solid #e4e6ea', paddingTop: 12, marginTop: 12 }}><span style={{ display: 'inline-block', color: '#193169', background: '#e9edf5', borderRadius: 999, padding: '3px 8px', fontSize: 12 }}>{t(item.category === 'communique' ? 'Communiqué' : 'Annonce')}</span><h2>{item.title}</h2><p style={{ whiteSpace: 'pre-wrap' }}>{item.body}</p></article>)}
       </section>}
     </>}
     {compose && <div role="dialog" aria-modal="true" aria-labelledby="student-compose-title" style={{ position: 'fixed', inset: 0, zIndex: 1000, background: '#10231f88', display: 'grid', placeItems: 'center', padding: 16 }}>

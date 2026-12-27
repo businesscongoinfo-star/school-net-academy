@@ -203,7 +203,7 @@ export function TeacherDashboard() {
           )}
           {!isEarlyChildhood && canViewGrades && (
             <div>
-              <div className="v">{formatAverage(kpis?.average ?? null)}<span style={{ fontSize: 12, color: '#8dc2b8' }}>/20</span></div>
+              <div className="v">{formatAverage(kpis?.average ?? null)}<span style={{ fontSize: 12, color: '#aec3f0' }}>/20</span></div>
               <div className="l">{t(isAcademic ? 'Moyenne des évaluations' : 'Moyenne de mes classes')}</div>
             </div>
           )}

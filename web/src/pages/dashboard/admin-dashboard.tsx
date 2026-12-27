@@ -317,7 +317,7 @@ export function AdminDashboard() {
             <div className="l">{isParent ? t('Enfants inscrits') : isEarlyChildhood ? t('Enfants accueillis') : isMixed ? t('Élèves & étudiants') : t('Élèves actifs')}</div>
           </div>
           {hasService('notes') && <div>
-            <div className="v">{formatAverage(isParent ? childrenAverage : kpis?.average ?? null)}<span style={{ fontSize: 12, color: '#8dc2b8' }}>/20</span></div>
+            <div className="v">{formatAverage(isParent ? childrenAverage : kpis?.average ?? null)}<span style={{ fontSize: 12, color: '#aec3f0' }}>/20</span></div>
             <div className="l">{t("Moyenne générale")}</div>
           </div>}
           {isAdmin && (
@@ -516,7 +516,7 @@ export function AdminDashboard() {
                 const progress = hasService('paiements') && annualFee ? Math.min(100, Math.round((child.paidTotal / annualFee) * 100)) : 0;
                 return (
                   <div key={child.id} className="row gap-12" style={{ padding: '10px 0', borderBottom: '1px solid #eef2f0' }}>
-                    <Avatar name={`${child.firstName} ${child.lastName}`} color={child.gender === 'F' ? '#7c3aed' : '#0f766e'} />
+                    <Avatar name={`${child.firstName} ${child.lastName}`} color={child.gender === 'F' ? '#7c3aed' : '#1d4390'} />
                     <div className="grow" style={{ minWidth: 0 }}>
                       <div className="strong">{child.firstName} {child.lastName}</div>
                       <div className="tiny muted">{t(child.className ?? 'Non affecté')} · {child.matricule}</div>
@@ -657,7 +657,7 @@ export function AdminDashboard() {
                 const late = due.status === 'retard' || (days !== null && days < 0);
                 return (
                   <div className="due-row" key={due.id}>
-                    <Avatar name={due.studentName} size="sm" color={late ? '#bf3527' : '#0f766e'} />
+                    <Avatar name={due.studentName} size="sm" color={late ? '#bf3527' : '#1d4390'} />
                     <div className="grow" style={{ minWidth: 0 }}>
                       <div className="strong truncate" style={{ fontSize: 12.5 }}>{due.studentName}</div>
                       <div className="tiny muted">{due.className ?? '—'} · {formatDate(due.dueDate)}</div>

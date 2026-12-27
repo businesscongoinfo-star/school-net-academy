@@ -22,12 +22,12 @@ const DPI = 300;
 const W = Math.round((CARD_W_MM / 25.4) * DPI);
 const H = Math.round((CARD_H_MM / 25.4) * DPI);
 
-const INK = '#081b17';
+const INK = '#080e1b';
 const MUTED = '#5b6f6a';
-const PRIMARY = '#0f766e';
-const PRIMARY_DARK = '#0a5b53';
+const PRIMARY = '#1d4390';
+const PRIMARY_DARK = '#0c2359';
 const GOLD = '#c98a1a';
-const LINE = '#d9e7e2';
+const LINE = '#d9dde7';
 
 const FONT = '"Inter", "Segoe UI", system-ui, -apple-system, sans-serif';
 const MONO = '"SFMono-Regular", "Consolas", "Liberation Mono", monospace';
@@ -146,7 +146,7 @@ function paintCard(
   ctx.clip();
 
   const background = ctx.createLinearGradient(0, 0, W, H);
-  background.addColorStop(0, side === 'front' ? '#eaf6f2' : '#f6faf8');
+  background.addColorStop(0, side === 'front' ? '#eaeef6' : '#f6faf8');
   background.addColorStop(0.55, '#ffffff');
   background.addColorStop(1, '#f1f8f5');
   ctx.fillStyle = background;
@@ -155,7 +155,7 @@ function paintCard(
   // Filet haut : signature visuelle de la plateforme.
   const ribbon = ctx.createLinearGradient(0, 0, W, 0);
   ribbon.addColorStop(0, PRIMARY);
-  ribbon.addColorStop(0.44, '#14b8a6');
+  ribbon.addColorStop(0.44, '#1847b4');
   ribbon.addColorStop(1, GOLD);
   ctx.fillStyle = ribbon;
   ctx.fillRect(0, 0, W, 14);
@@ -187,7 +187,7 @@ function paintCard(
       ctx.fillStyle = markGradient;
       roundRect(ctx, pad, 34, 84, 84, 22);
       ctx.fill();
-      ctx.fillStyle = '#eafff9';
+      ctx.fillStyle = '#ebf1fe';
       ctx.font = `700 34px ${FONT}`;
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
@@ -222,7 +222,7 @@ function paintCard(
     ctx.save();
     roundRect(ctx, photoX, photoY, photoW, photoH, 26);
     ctx.clip();
-    ctx.fillStyle = '#dff1ec';
+    ctx.fillStyle = '#dfe5f1';
     ctx.fillRect(photoX, photoY, photoW, photoH);
     if (sources.photo) {
       const ratio = Math.max(photoW / sources.photo.width, photoH / sources.photo.height);
@@ -315,7 +315,7 @@ function paintCard(
     band.addColorStop(1, PRIMARY);
     ctx.fillStyle = band;
     ctx.fillRect(0, 14, W, 100);
-    ctx.fillStyle = '#eafff9';
+    ctx.fillStyle = '#ebf1fe';
     ctx.font = `700 30px ${FONT}`;
     ctx.fillText("Conditions d'utilisation", pad, 78);
     ctx.textAlign = 'right';
@@ -367,7 +367,7 @@ function paintCard(
     const signY = 462;
     const signW = 250;
     const columns = [pad, pad + signW + 40, W - pad - signW];
-    ctx.strokeStyle = '#b9cfc9';
+    ctx.strokeStyle = '#bac0ce';
     ctx.lineWidth = 2;
     ctx.beginPath();
     for (const x of columns) {

@@ -20,7 +20,7 @@ import { StaticText } from '../components/static-text';
 const SHOW_DEMO_ACCOUNTS = import.meta.env.DEV;
 
 const DEMO_ACCOUNTS = [
-  { email: 'direction@schoolnet.academy', name: 'Chancelle Mabiala', role: 'Direction', color: '#0f766e' },
+  { email: 'direction@schoolnet.academy', name: 'Chancelle Mabiala', role: 'Direction', color: '#1d4390' },
   { email: 'prof.mbemba@schoolnet.academy', name: 'Prosper Mbemba', role: 'Enseignant', color: '#b45309' },
   { email: 'parent.ondongo@schoolnet.academy', name: 'Nadège Ondongo', role: 'Parent', color: '#7c3aed' },
   { email: 'superadmin@schoolnet.academy', name: 'Ariane Okemba', role: 'Super admin', color: '#0e7490' },

@@ -291,7 +291,7 @@ export function AppShell() {
       <aside className={clsx('sidebar', sidebarOpen && 'open')}>
         <div className="sidebar-brand">
           <Logo />
-          <button className="icon-btn mobile-toggle" style={{ marginLeft: 'auto', color: '#a9cbc4' }} onClick={() => setSidebarOpen(false)} aria-label="Fermer le menu" data-sna-i18n-aria-label={"Fermer le menu"}>
+          <button className="icon-btn mobile-toggle" style={{ marginLeft: 'auto', color: '#aab4ca' }} onClick={() => setSidebarOpen(false)} aria-label="Fermer le menu" data-sna-i18n-aria-label={"Fermer le menu"}>
             <X size={18} />
           </button>
         </div>
@@ -368,7 +368,7 @@ export function AppShell() {
             </div>
             <button
               className="icon-btn"
-              style={{ color: '#7fada4', width: 30, height: 30 }}
+              style={{ color: '#808dac', width: 30, height: 30 }}
               onClick={handleLogout}
               aria-label="Se déconnecter" data-sna-i18n-aria-label={"Se déconnecter"}
               title="Se déconnecter" data-sna-i18n-title={"Se déconnecter"}

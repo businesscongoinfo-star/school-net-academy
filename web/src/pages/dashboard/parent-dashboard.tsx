@@ -214,7 +214,7 @@ export function ParentDashboard() {
               const progress = total ? Math.min(100, Math.round(((child.paid ?? 0) / total) * 100)) : 0;
               return (
                 <div key={child.id} className="row gap-12" style={{ padding: '10px 0', borderBottom: '1px solid #eef2f0' }}>
-                  <Avatar name={`${child.firstName} ${child.lastName}`} color={child.studentType === 'etudiant' ? '#7c3aed' : '#0f766e'} />
+                  <Avatar name={`${child.firstName} ${child.lastName}`} color={child.studentType === 'etudiant' ? '#7c3aed' : '#1d4390'} />
                   <div className="grow" style={{ minWidth: 0 }}>
                     <div className="strong">{child.firstName} {child.lastName}</div>
                     <div className="tiny muted">
@@ -302,7 +302,7 @@ export function ParentDashboard() {
                 const late = due.status === 'retard' || (days !== null && days < 0);
                 return (
                   <div className="due-row" key={due.id}>
-                    <Avatar name={due.studentName} size="sm" color={late ? '#bf3527' : '#0f766e'} />
+                    <Avatar name={due.studentName} size="sm" color={late ? '#bf3527' : '#1d4390'} />
                     <div className="grow" style={{ minWidth: 0 }}>
                       <div className="strong truncate" style={{ fontSize: 12.5 }}>{due.studentName}</div>
                       <div className="tiny muted">{due.className ?? '—'} · {formatDate(due.dueDate)}</div>

@@ -53,7 +53,7 @@ export function StudentIdCard({
         width: 2,
         margin: 0,
         background: 'transparent',
-        lineColor: '#0a1f1b',
+        lineColor: '#0b1a33',
       });
     } catch {
       /* code non encodable : le QR code reste disponible */
@@ -78,7 +78,7 @@ export function StudentIdCard({
           <div className="idc-verify">
             <div className="idc-verify-qr">
               <QRCodeSVG value={verifyUrl} size={size === 'sm' ? 46 : 58} level="M"
-                bgColor="#ffffff" fgColor="#0a1f1b" marginSize={4} />
+                bgColor="#ffffff" fgColor="#0b1a33" marginSize={4} />
             </div>
             <div className="idc-verify-text">
               <em>{<StaticText source={"Vérification"} />}</em>
@@ -163,7 +163,7 @@ export function StudentIdCard({
               size={size === 'sm' ? 60 : 78}
               level="M"
               bgColor="#ffffff"
-              fgColor="#0a1f1b"
+              fgColor="#0b1a33"
               marginSize={4}
             />
           </div>
