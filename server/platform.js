@@ -1,5 +1,6 @@
 import { createCipheriv, createDecipheriv, hkdfSync, randomBytes } from 'node:crypto';
 import { all, get, run, now, uid } from './db.js';
+import { sendPushToUser } from './push.js';
 import { demoSeedAllowed } from './demo.js';
 import { HttpError } from './helpers.js';
 import { hashPassword, verifyPassword } from './auth.js';
@@ -284,6 +285,8 @@ export function notify({ userId, tenantId = null, studentId = null, kind, title,
      VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL, ?)`,
     id, userId, tenantId, studentId, kind, title, body, link, now(),
   );
+  // Alerte système (hors application) : asynchrone, ne bloque jamais la création de la notification.
+  sendPushToUser(userId, { kind, link });
   return id;
 }
 

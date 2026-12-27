@@ -82,31 +82,31 @@ type TutorExtraCopy = {
 const tutorExtraCopy: Record<string, TutorExtraCopy> = {
   fr: {
     greet: { morning: 'Bonjour', afternoon: 'Bon après-midi', evening: 'Bonsoir' },
-    intro: 'Je suis assistante pédagogique de School Net Academy. Je peux vous parler : touchez le haut-parleur pour écouter mes réponses, et le micro pour me dicter votre question. Vous pouvez aussi joindre une photo, poser autant de questions que vous voulez et reprendre un cours terminé.',
+    intro: 'Je suis Yelena, votre assistante pédagogique de School Net Academy. Je peux vous parler : touchez le haut-parleur pour écouter mes réponses, et le micro pour me dicter votre question. Vous pouvez aussi joindre une photo, poser autant de questions que vous voulez et reprendre un cours terminé.',
     pdf: 'Télécharger en PDF', pdfError: 'Impossible de créer le PDF. Réessayez.', pdfAssistant: 'Assistante pédagogique',
     relaunch: 'Reprendre ce cours', finishedNote: 'Ce cours est terminé. Vous pouvez le reprendre quand vous voulez : l’assistante rappellera où vous en étiez.',
   },
   en: {
     greet: { morning: 'Good morning', afternoon: 'Good afternoon', evening: 'Good evening' },
-    intro: 'I am the learning assistant of School Net Academy. I can speak to you: tap the speaker to hear my answers, and the microphone to dictate your question. You can also attach a photo, ask as many questions as you like, and resume a finished lesson.',
+    intro: 'I am Yelena, the learning assistant of School Net Academy. I can speak to you: tap the speaker to hear my answers, and the microphone to dictate your question. You can also attach a photo, ask as many questions as you like, and resume a finished lesson.',
     pdf: 'Download as PDF', pdfError: 'Could not create the PDF. Please try again.', pdfAssistant: 'Learning assistant',
     relaunch: 'Resume this lesson', finishedNote: 'This lesson is finished. You can resume it whenever you like: the assistant will remind you where you stopped.',
   },
   sw: {
     greet: { morning: 'Habari ya asubuhi', afternoon: 'Habari ya mchana', evening: 'Habari ya jioni' },
-    intro: 'Mimi ni msaidizi wa masomo wa School Net Academy. Ninaweza kuzungumza nawe: gusa spika usikilize majibu yangu, na maikrofoni kutamka swali lako. Unaweza pia kuambatisha picha, kuuliza maswali mengi upendavyo, na kuendelea na somo lililokwisha.',
+    intro: 'Mimi ni Yelena, msaidizi wa masomo wa School Net Academy. Ninaweza kuzungumza nawe: gusa spika usikilize majibu yangu, na maikrofoni kutamka swali lako. Unaweza pia kuambatisha picha, kuuliza maswali mengi upendavyo, na kuendelea na somo lililokwisha.',
     pdf: 'Pakua PDF', pdfError: 'Imeshindikana kutengeneza PDF. Jaribu tena.', pdfAssistant: 'Msaidizi wa masomo',
     relaunch: 'Endelea na somo hili', finishedNote: 'Somo hili limekwisha. Unaweza kuendelea nalo wakati wowote: msaidizi atakukumbusha ulipoishia.',
   },
   ar: {
     greet: { morning: 'صباح الخير', afternoon: 'طاب يومك', evening: 'مساء الخير' },
-    intro: 'أنا المساعدة التعليمية في School Net Academy. يمكنني أن أتحدث إليك: اضغط على مكبر الصوت للاستماع إلى إجاباتي، وعلى الميكروفون لإملاء سؤالك. ويمكنك أيضًا إرفاق صورة وطرح أسئلة كثيرة، واستئناف درس انتهيت منه.',
+    intro: 'أنا يلينا، المساعدة التعليمية في School Net Academy. يمكنني أن أتحدث إليك: اضغط على مكبر الصوت للاستماع إلى إجاباتي، وعلى الميكروفون لإملاء سؤالك. ويمكنك أيضًا إرفاق صورة وطرح أسئلة كثيرة، واستئناف درس انتهيت منه.',
     pdf: 'تنزيل بصيغة PDF', pdfError: 'تعذّر إنشاء ملف PDF. حاول مرة أخرى.', pdfAssistant: 'المساعدة التعليمية',
     relaunch: 'متابعة هذا الدرس', finishedNote: 'انتهى هذا الدرس. يمكنك متابعته متى شئت: ستذكّرك المساعدة بالنقطة التي توقفت عندها.',
   },
   pt: {
     greet: { morning: 'Bom dia', afternoon: 'Boa tarde', evening: 'Boa noite' },
-    intro: 'Sou a assistente pedagógica da School Net Academy. Posso falar consigo: toque no altifalante para ouvir as minhas respostas e no microfone para ditar a sua pergunta. Também pode anexar uma foto, fazer quantas perguntas quiser e retomar uma aula concluída.',
+    intro: 'Sou a Yelena, assistente pedagógica da School Net Academy. Posso falar consigo: toque no altifalante para ouvir as minhas respostas e no microfone para ditar a sua pergunta. Também pode anexar uma foto, fazer quantas perguntas quiser e retomar uma aula concluída.',
     pdf: 'Descarregar em PDF', pdfError: 'Não foi possível criar o PDF. Tente novamente.', pdfAssistant: 'Assistente pedagógica',
     relaunch: 'Retomar esta aula', finishedNote: 'Esta aula está concluída. Pode retomá-la quando quiser: a assistente lembrará onde tinha parado.',
   },
@@ -393,6 +393,8 @@ export function LearningTutor() {
   const [lessonClock, setLessonClock] = useState(() => Date.now());
   const [lessonAdvancing, setLessonAdvancing] = useState(false);
   const lessonAdvancingRef = useRef(false);
+  // Vrai dès que la présentation de l'assistante a réellement commencé à être lue.
+  const greetedRef = useRef(false);
   const [exporting, setExporting] = useState(false);
   const exportRef = useRef<HTMLDivElement>(null);
   const busyRef = useRef(false);
@@ -446,6 +448,7 @@ export function LearningTutor() {
         if (mounted.current && speechPlaybackId.current === playbackId) setSpeakingKey(null);
       };
       utterance.onend = finish;
+      utterance.onstart = () => { if (silent) greetedRef.current = true; };
       utterance.onerror = () => {
         if (mounted.current && speechPlaybackId.current === playbackId) {
           if (!silent) setSpeechError(t.speechError);
@@ -488,8 +491,22 @@ export function LearningTutor() {
   // L'assistante se présente dès l'ouverture de la page ; si le navigateur bloque la lecture, le haut-parleur reste disponible.
   useEffect(() => {
     if (!speechSupported) return undefined;
-    const timer = window.setTimeout(() => speak(greetingSpeech, 'instructions', true), 700);
-    return () => window.clearTimeout(timer);
+    // Le navigateur bloque souvent la voix sans geste : l'assistante se présente à l'arrivée,
+    // et au premier toucher ou clic sur la page si la voix était bloquée.
+    const greet = () => {
+      if (!greetedRef.current) speak(greetingSpeech, 'instructions', true);
+    };
+    const timer = window.setTimeout(greet, 400);
+    const options: AddEventListenerOptions = { once: true, capture: true };
+    window.addEventListener('pointerdown', greet, options);
+    window.addEventListener('keydown', greet, options);
+    window.addEventListener('touchstart', greet, options);
+    return () => {
+      window.clearTimeout(timer);
+      window.removeEventListener('pointerdown', greet, options);
+      window.removeEventListener('keydown', greet, options);
+      window.removeEventListener('touchstart', greet, options);
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 

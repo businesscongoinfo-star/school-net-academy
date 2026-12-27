@@ -4,6 +4,7 @@ import { useQueryClient } from '@tanstack/react-query';
 import { get, post, onUnauthorized, setUnauthorizedConfirmer } from './api';
 import { cacheOfflineUser, clearOfflineScope, currentOfflineScope, readOfflineUser } from './offline';
 import type { User } from './types';
+import { disablePush } from './push';
 
 /** Le mot de passe ouvre la session; seul le TOTP configuré par l'utilisateur ajoute une étape. */
 export type LoginOutcome =
@@ -306,6 +307,8 @@ export function AuthProvider({ children, initialUser = null }: { children: React
   const logout = useCallback(async () => {
     requireFreshCredentials();
     try {
+      // Un appareil partagé ne doit plus recevoir les alertes du compte qui se déconnecte.
+      await Promise.race([disablePush(), new Promise((resolve) => setTimeout(resolve, 1500))]);
       await post('/auth/logout');
     } finally {
       await clearOfflineScope();

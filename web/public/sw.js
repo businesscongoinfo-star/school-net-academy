@@ -278,3 +278,39 @@ async function publicContent(request) {
   }
   return networkFirst(request);
 }
+
+/* Alertes hors application (Web Push) : le système affiche la notification même si
+ * l'application est fermée. Le message est générique (aucune donnée d'élève). */
+self.addEventListener('push', (event) => {
+  let data = {};
+  try {
+    data = event.data ? event.data.json() : {};
+  } catch {
+    data = { body: event.data ? event.data.text() : '' };
+  }
+  const title = data.title || 'School Net Academy';
+  event.waitUntil(self.registration.showNotification(title, {
+    body: data.body || 'Ouvrez School Net Academy pour la lire.',
+    tag: data.tag || 'sna-notif',
+    renotify: true,
+    icon: '/icon-192.png',
+    badge: '/icon-192.png',
+    vibrate: [250, 120, 250, 120, 250],
+    data: { url: data.url || '/app' },
+  }));
+});
+
+self.addEventListener('notificationclick', (event) => {
+  event.notification.close();
+  const target = new URL(event.notification.data?.url || '/app', self.location.origin).href;
+  event.waitUntil((async () => {
+    const windows = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
+    const existing = windows.find((client) => 'focus' in client);
+    if (existing) {
+      await existing.focus();
+      if ('navigate' in existing) await existing.navigate(target).catch(() => undefined);
+      return;
+    }
+    await self.clients.openWindow(target);
+  })());
+});
