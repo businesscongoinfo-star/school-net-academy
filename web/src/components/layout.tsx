@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import {
   LayoutDashboard, Users, GraduationCap, School, ClipboardList, Wallet, BookOpen,
-  Megaphone, Award, Settings, Menu, X, LogOut, ChevronDown, LifeBuoy, UserRound, MessagesSquare,
+  Megaphone, Award, Settings, Menu, X, LogOut, ChevronDown, LifeBuoy, BellRing, MessagesSquare,
   Building2, Layers, CalendarDays, Library, UserCheck, CreditCard, BadgeDollarSign,
   ShieldCheck, Sparkles, BarChart3, Search, Sun, Moon, MonitorSmartphone, Keyboard, ReceiptText, Home,
   UtensilsCrossed, Banknote, ShoppingBag, Clock3, Mail, Phone, UsersRound,
@@ -268,6 +268,9 @@ export function AppShell() {
     .sort((a, b) => b.to.length - a.to.length)
     .find((item) => location.pathname === item.to || location.pathname.startsWith(`${item.to}/`));
 
+  const soundSettingsOpen = new URLSearchParams(location.search).get('section') === 'sonnerie';
+  const settingsPath = isPlatformOnly ? '/plateforme/parametres' : '/app/parametres';
+
   const access = user.access;
   const trialLabel = access?.status === 'essai'
     ? `Essai · ${access.daysLeft ?? 0} j`
@@ -332,10 +335,17 @@ export function AppShell() {
           <div className="sidebar-section">{t('Compte')}</div>
           <NavLink
             to={isPlatformOnly ? '/plateforme/parametres' : '/app/parametres'}
-            className={({ isActive }) => clsx('sidebar-link', isActive && 'active')}
+            className={({ isActive }) => clsx('sidebar-link', isActive && !soundSettingsOpen && 'active')}
           >
             <Settings size={17} />
             <span>{t('Paramètres')}</span>
+          </NavLink>
+          <NavLink
+            to={`${isPlatformOnly ? '/plateforme/parametres' : '/app/parametres'}?section=sonnerie`}
+            className={({ isActive }) => clsx('sidebar-link', isActive && soundSettingsOpen && 'active')}
+          >
+            <BellRing size={17} />
+            <span>{t('Sonnerie')}</span>
           </NavLink>
           {trialLabel && (
             <NavLink to="/app/abonnement" className={clsx('sidebar-plan', access?.blocked && 'danger')}>
@@ -433,10 +443,10 @@ export function AppShell() {
                     <div className="tiny muted truncate">{user.email}</div>
                   </div>
                   <div className="sep" />
-                  <button className="item" onClick={() => { setMenuOpen(false); navigate(isPlatformOnly ? '/plateforme/parametres' : '/app/parametres'); }}>
-                    <UserRound size={15} />{<StaticText source={" Mon profil"} />}</button>
-                  <button className="item" onClick={() => { setMenuOpen(false); navigate(isPlatformOnly ? '/plateforme/parametres' : '/app/parametres'); }}>
+                  <button className="item" onClick={() => { setMenuOpen(false); navigate(settingsPath); }}>
                     <Settings size={15} />{<StaticText source={" Paramètres"} />}</button>
+                  <button className="item" onClick={() => { setMenuOpen(false); navigate(`${settingsPath}?section=sonnerie`); }}>
+                    <BellRing size={15} />{<StaticText source={" Sonnerie"} />}</button>
                   <InstallAppButton
                     variant="ghost"
                     size="sm"
