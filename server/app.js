@@ -67,6 +67,7 @@ import webhookRoutes from './routes/webhooks.js';
 import resourceShopRoutes, { resourceShopEmailRouter } from './routes/resource-shop.js';
 import smsGatewayRoutes from './routes/gateway.js';
 import notificationRoutes from './routes/notifications.js';
+import pushRoutes from './routes/push.js';
 import newsletterRoutes from './routes/newsletter.js';
 import ministryRoutes from './routes/ministry.js';
 import testimonialRoutes from './routes/testimonials.js';
@@ -917,6 +918,8 @@ app.use('/api/school', requireAuth, schoolGate, tenantGate, schoolProfileRoutes)
 app.use('/api/schools', requireAuth, schoolGate, schoolsRoutes);
 app.use('/api/national-exams', requireAuth, nationalExamRouter);
 app.use('/api/notifications', requireAuth, schoolGate, tenantGate, moduleGate('communication'), notificationRoutes);
+// Alertes hors application : abonnement de l'appareil de la personne connectée.
+app.use('/api/push', requireAuth, pushRoutes);
 app.use('/api/newsletter', newsletterRoutes);
 // Témoignages : dépôt public, publication seulement après validation de la super-administration.
 app.use('/api/testimonials', testimonialRoutes);

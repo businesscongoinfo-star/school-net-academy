@@ -370,7 +370,7 @@ const MODULE_PREFIXES = {
 
 /** Ressources accessibles à tout compte connecté; les données restent filtrées dans leurs routes. */
 const ALWAYS_ALLOWED = new Set([
-  'auth', 'dashboard', 'activity', 'meta', 'school', 'notifications', 'search', 'ai', 'modules',
+  'auth', 'dashboard', 'activity', 'meta', 'school', 'notifications', 'push', 'search', 'ai', 'modules',
   'support', 'public', 'health', 'diagnostics', 'subjects', 'menu', 'integrations',
   // Calendrier de l'établissement : le routeur limite la lecture à admin, enseignant, parent et personnel.
   'calendar',

@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { BellRing, Play, Smartphone, Volume2, VolumeX } from 'lucide-react';
 import { Button, Card } from './ui';
 import { StaticText } from './static-text';
@@ -16,6 +16,7 @@ import {
   type AlarmTone,
   type AlarmVolume,
 } from '../lib/notification-alarm';
+import { disablePush, enablePush, getPushState, type PushState } from '../lib/push';
 
 const VOLUMES: { id: AlarmVolume; label: string }[] = [
   { id: 'faible', label: 'Faible' },
@@ -33,6 +34,32 @@ export function NotificationSoundCard() {
   const [tone, setTone] = useState<AlarmTone>(() => getAlarmTone());
   const [volume, setVolume] = useState<AlarmVolume>(() => getAlarmVolume());
   const [vibrate, setVibrate] = useState(() => isVibrationEnabled());
+  const [push, setPush] = useState<PushState>('checking');
+  const [pushBusy, setPushBusy] = useState(false);
+  const [pushFailed, setPushFailed] = useState(false);
+
+  useEffect(() => {
+    let alive = true;
+    void getPushState().then((state) => { if (alive) setPush(state); }).catch(() => { if (alive) setPush('unsupported'); });
+    return () => { alive = false; };
+  }, []);
+
+  const togglePush = async () => {
+    setPushBusy(true);
+    setPushFailed(false);
+    try {
+      if (push === 'on') {
+        await disablePush();
+        setPush('off');
+      } else {
+        setPush(await enablePush());
+      }
+    } catch {
+      setPushFailed(true);
+    } finally {
+      setPushBusy(false);
+    }
+  };
 
   const toggleEnabled = () => {
     const next = !enabled;
@@ -137,6 +164,32 @@ export function NotificationSoundCard() {
             <span>{vibrate ? <StaticText source={"Activée"} /> : <StaticText source={"Désactivée"} />}</span>
           </button>
         </div>
+      </div>
+
+      <div className="sound-settings-block push-settings-block">
+        <div className="sound-settings-title">{<StaticText source={"Alertes hors de l’application"} />}</div>
+        <p className="small muted" style={{ lineHeight: 1.6 }}>
+          {push === 'on' && <StaticText source={"Activées sur cet appareil : la sonnerie retentit même lorsque l’application est fermée."} />}
+          {push === 'off' && <StaticText source={"Recevez une alerte système même lorsque l’application est fermée. Le message est générique : aucun nom ni montant n’apparaît sur l’écran verrouillé."} />}
+          {push === 'unsupported' && <StaticText source={"Ce navigateur ne permet pas les alertes hors application. La sonnerie fonctionne tant que l’application est ouverte."} />}
+          {push === 'ios-install' && <StaticText source={"Sur iPhone et iPad, ajoutez d’abord l’application à l’écran d’accueil (Partager, puis « Sur l’écran d’accueil »), ouvrez-la depuis cette icône, puis activez les alertes."} />}
+          {push === 'unconfigured' && <StaticText source={"Les alertes hors application ne sont pas encore activées sur le serveur. La sonnerie fonctionne tant que l’application est ouverte."} />}
+          {push === 'denied' && <StaticText source={"Les notifications sont bloquées pour ce site. Autorisez-les dans les réglages du navigateur, puis revenez ici."} />}
+          {push === 'checking' && <StaticText source={"Vérification…"} />}
+        </p>
+        {(push === 'on' || push === 'off') && (
+          <Button
+            variant={push === 'on' ? 'secondary' : 'primary'}
+            onClick={() => void togglePush()}
+            loading={pushBusy}
+            className="mt-12"
+          >
+            {push === 'on'
+              ? <StaticText source={"Désactiver les alertes hors application"} />
+              : <StaticText source={"Activer les alertes hors application"} />}
+          </Button>
+        )}
+        {pushFailed && <p className="error-text mt-8" role="alert">{<StaticText source={"Impossible d’activer les alertes pour le moment. Réessayez."} />}</p>}
       </div>
 
       <p className="tiny muted mt-12">
