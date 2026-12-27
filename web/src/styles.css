@@ -7815,3 +7815,31 @@ a.media-support-name:hover { text-decoration: underline; }
   .dash-launchpad .dash-shortcut, .hello-card { animation: none; }
   .dash-launchpad .dash-shortcut:active { transform: none; }
 }
+
+/* ===== Mode sombre et mode clair : raccourcis lisibles, typographie et icônes adaptées au thème ===== */
+.dash-launchpad .dash-shortcut {
+  background: var(--surface-2);
+  border: 1px solid var(--line);
+}
+.dash-launchpad .dash-shortcut:hover {
+  background: var(--surface);
+  border-color: var(--line-strong);
+}
+.dash-launchpad .dash-shortcut strong { color: var(--ink-900); }
+/* Pastille d'icône toujours claire : le pictogramme reste contrasté dans les deux thèmes */
+.dash-launchpad .dash-shortcut-icon {
+  background: #ffffff;
+  border: 1px solid rgba(16, 45, 89, 0.12);
+  box-shadow: 0 4px 12px -8px rgba(0, 0, 0, 0.45);
+}
+[data-theme='dark'] .dash-launchpad .dash-shortcut-icon { background: #ffffff; }
+
+/* ===== Impression : couleurs exactes, cartes avec leurs photos ===== */
+@media print {
+  .print-sheet, .print-sheet * {
+    -webkit-print-color-adjust: exact !important;
+    print-color-adjust: exact !important;
+  }
+  .print-sheet img { max-width: 100%; }
+  .print-card-slot .idc img { display: block; }
+}

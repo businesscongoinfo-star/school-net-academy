@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom';
 import type { SchoolCard } from '../lib/types';
 import { StudentIdCard } from './student-card';
 import { StaticText } from './static-text';
+import { waitForPrintImages } from '../lib/print';
 
 
 /**
@@ -43,11 +44,18 @@ export function CardPrintSheet({
     };
     // `afterprint` est émis aussi en cas d'annulation du dialogue.
     window.addEventListener('afterprint', finish);
-    const open = window.setTimeout(() => window.print(), 350);
+    let cancelled = false;
+    // Photos, logos et signatures doivent être chargés : sinon la carte sort sans photo.
+    const open = window.setTimeout(() => {
+      void waitForPrintImages(document.querySelector('.print-sheet') ?? document).then(() => {
+        if (!cancelled) window.print();
+      });
+    }, 350);
     // Filet de sécurité : certains navigateurs mobiles n'émettent jamais
     // `afterprint`. La planche reste alors cachée à l'écran (aucune gêne).
     const fallback = window.setTimeout(finish, 120_000);
     return () => {
+      cancelled = true;
       window.clearTimeout(open);
       window.clearTimeout(fallback);
       window.removeEventListener('afterprint', finish);
