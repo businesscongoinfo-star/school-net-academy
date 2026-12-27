@@ -7921,15 +7921,21 @@ a.media-support-name:hover { text-decoration: underline; }
   background: transparent; color: var(--ink-500); cursor: pointer;
 }
 .install-invite-close:hover { background: var(--surface-2); color: var(--ink-900); }
+/* Téléphones : une seule ligne (icône, titre, bouton, fermer), plus petite pour laisser le contenu visible. */
 @media (max-width: 480px) {
   .install-invite {
-    display: grid; grid-template-columns: auto 1fr auto; align-items: center; gap: 10px 12px;
-    bottom: max(8px, env(safe-area-inset-bottom));
+    display: flex; align-items: center; gap: 8px; padding: 8px 8px 8px 10px;
+    bottom: max(8px, env(safe-area-inset-bottom)); border-radius: 14px;
   }
-  .install-invite-icon { grid-column: 1; grid-row: 1; }
-  .install-invite-text { grid-column: 2; grid-row: 1; }
-  .install-invite-close { grid-column: 3; grid-row: 1; align-self: start; }
-  .install-invite-action { grid-column: 1 / -1; grid-row: 2; width: 100%; justify-content: center; }
+  .install-invite-icon { width: 30px; height: 30px; border-radius: 9px; }
+  .install-invite-text span { display: none; }
+  .install-invite-text strong { font-size: 13px; line-height: 1.25; }
+  .install-invite-action { padding-inline: 12px; }
+  .install-invite-close { width: 28px; height: 28px; }
+}
+/* Dans l'application, la carte se place au-dessus de la barre d'onglets du bas (sinon elle la masque). */
+@media (max-width: 820px) {
+  body:has(.mobile-tabbar) .install-invite { bottom: calc(68px + env(safe-area-inset-bottom, 0px)); }
 }
 
 /* ----------- Passe iPhone / iPad / petits téléphones ----------- */
