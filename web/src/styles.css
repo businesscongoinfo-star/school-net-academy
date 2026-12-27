@@ -7793,3 +7793,25 @@ a.media-support-name:hover { text-decoration: underline; }
 .lp-eyebrow .pill:hover { filter: brightness(0.97); }
 /* Médaillon de la famille : anneau jaune */
 .home-avatar { box-shadow: 0 0 0 3px var(--gold-maquette); }
+
+/* ===== Finitions : entrées échelonnées, retours visuels, en-tête téléphone ===== */
+@keyframes tile-rise {
+  from { opacity: 0; transform: translateY(10px) scale(0.98); }
+  to { opacity: 1; transform: none; }
+}
+.dash-launchpad .dash-shortcut {
+  animation: tile-rise 0.42s cubic-bezier(0.2, 0.7, 0.2, 1) both;
+  animation-delay: calc(var(--i, 0) * 28ms);
+}
+.dash-launchpad .dash-shortcut:active { transform: scale(0.98); }
+.hello-card { animation: tile-rise 0.5s cubic-bezier(0.2, 0.7, 0.2, 1) both; }
+.btn-primary:hover { background-color: #1769D2; border-color: #1769D2; }
+.btn-primary:focus-visible, .btn:focus-visible { outline: 3px solid rgba(255, 159, 36, 0.55); outline-offset: 2px; }
+.card { transition: box-shadow 0.2s ease, transform 0.2s ease, border-color 0.2s ease; }
+@media (hover: hover) {
+  .dash-launchpad .card:hover, .page .card.card-pad:hover { box-shadow: 0 10px 24px -18px rgba(16, 45, 89, 0.45); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .dash-launchpad .dash-shortcut, .hello-card { animation: none; }
+  .dash-launchpad .dash-shortcut:active { transform: none; }
+}

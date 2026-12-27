@@ -1,3 +1,4 @@
+import type { CSSProperties } from 'react';
 import { useLanguage, translate } from '../../lib/language';
 import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
@@ -287,8 +288,8 @@ export function AdminDashboard() {
         <Card className="card-pad dash-launchpad">
           <SectionHead title={t("Raccourcis")} action={<span className="small muted">{t('Actions fréquentes : {count}', { count: shortcuts.length })}</span>} />
           <div className="dash-shortcuts">
-            {shortcuts.map((shortcut) => (
-              <Link key={shortcut.to} to={shortcut.to} className="dash-shortcut">
+            {shortcuts.map((shortcut, index) => (
+              <Link key={shortcut.to} to={shortcut.to} className="dash-shortcut" style={{ '--i': index } as CSSProperties}>
                 <span className="dash-shortcut-icon"><shortcut.icon size={16} /></span>
                 <span className="grow">
                   <strong>{t(shortcut.label)}</strong>
