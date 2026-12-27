@@ -7896,3 +7896,6 @@ a.media-support-name:hover { text-decoration: underline; }
   .sound-segment { display: flex; width: 100%; }
   .sound-segment button { flex: 1; padding: 9px 8px; }
 }
+
+/* Nom complet de la plateforme à côté d'un logo personnalisé : une seule ligne, jamais coupée. */
+.brand-text.brand-text-full strong { white-space: nowrap; }
