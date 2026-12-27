@@ -6,6 +6,18 @@ import { LANDING_TRANSLATIONS } from './landing-translations';
 
 /** Traductions statiques des pages de gestion, des dossiers et de l’annuaire. */
 export const PAGE_TRANSLATIONS: Record<string, UiTranslation> = {
+  "Son de l’alarme": ["Alarm sound", "Sauti ya kengele", "صوت المنبه", "Som do alarme"],
+  "Volume": ["Volume", "Sauti", "مستوى الصوت", "Volume"],
+  "Faible": ["Low", "Chini", "منخفض", "Baixo"],
+  "Normal": ["Normal", "Kawaida", "عادي", "Normal"],
+  "Fort": ["High", "Juu", "مرتفع", "Alto"],
+  "Vibration sur téléphone": ["Vibration on phone", "Mtetemo kwenye simu", "الاهتزاز على الهاتف", "Vibração no telefone"],
+  "Classique": ["Classic", "Asili", "كلاسيكي", "Clássico"],
+  "Carillon": ["Chime", "Kengele tamu", "جرس لطيف", "Carrilhão"],
+  "Sirène": ["Siren", "King’ora", "صفارة", "Sirene"],
+  "Bip simple": ["Simple beep", "Mlio mmoja", "صفير بسيط", "Bipe simples"],
+  "Activée": ["On", "Imewashwa", "مفعّلة", "Ativada"],
+  "Sonnerie activée sur cet appareil. Ces réglages sont enregistrés sur cet appareil uniquement.": ["Ringtone on for this device. These settings are saved on this device only.", "Mlio umewashwa kwenye kifaa hiki. Mipangilio hii imehifadhiwa kwenye kifaa hiki tu.", "الرنين مفعّل على هذا الجهاز. تُحفظ هذه الإعدادات على هذا الجهاز فقط.", "Toque ativado neste aparelho. Estas configurações são salvas apenas neste aparelho."],
   "Sonnerie": ["Ringtone", "Mlio", "الرنين", "Toque"],
   "Sonnerie des notifications": ["Notification ringtone", "Mlio wa arifa", "رنين الإشعارات", "Toque das notificações"],
   "Une alarme sonore signale chaque nouvelle notification, sur tous les tableaux de bord. Le son ne fonctionne que lorsque l’application est ouverte, et après un premier geste sur la page (clic ou toucher).": ["A sound alarm signals each new notification on all dashboards. Sound only works while the app is open, and after a first tap on the page (click or touch).", "Kengele ya sauti inaashiria kila arifa mpya kwenye dashibodi zote. Sauti hufanya kazi tu programu ikiwa wazi, na baada ya kugusa ukurasa mara ya kwanza (bofya au gusa).", "ينبّه منبه صوتي عند كل إشعار جديد في جميع لوحات التحكم. يعمل الصوت فقط والتطبيق مفتوح، وبعد نقرة أولى على الصفحة (نقر أو لمس).", "Um alarme sonoro sinaliza cada nova notificação em todos os painéis. O som funciona apenas com o aplicativo aberto, e após um primeiro toque na página (clique ou toque)."],

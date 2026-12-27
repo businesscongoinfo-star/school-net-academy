@@ -295,7 +295,7 @@ export function AppShell() {
 
       <aside className={clsx('sidebar', sidebarOpen && 'open')}>
         <div className="sidebar-brand">
-          <Logo />
+          <Logo showName />
           <button className="icon-btn mobile-toggle" style={{ marginLeft: 'auto', color: '#aab4ca' }} onClick={() => setSidebarOpen(false)} aria-label="Fermer le menu" data-sna-i18n-aria-label={"Fermer le menu"}>
             <X size={18} />
           </button>
