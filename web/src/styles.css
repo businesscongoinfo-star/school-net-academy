@@ -2459,7 +2459,7 @@ table.table { width: 100%; border-collapse: separate; border-spacing: 0; font-si
   box-shadow: var(--shadow-lg); z-index: 60; overflow: hidden; animation: popIn 0.16s ease-out;
 }
 .notif-head {
-  display: flex; align-items: center; justify-content: space-between; gap: 10px;
+  display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap;
   padding: 12px 14px; border-bottom: 1px solid var(--line);
 }
 .notif-head strong { font-size: 13px; }
@@ -2764,7 +2764,6 @@ table.table { width: 100%; border-collapse: separate; border-spacing: 0; font-si
   .lp-pricing { grid-template-columns: 1fr; }
   .ai-panel { right: 12px; left: 12px; width: auto; bottom: 12px; height: 70vh; }
   .ai-launcher { right: 14px; bottom: 14px; padding: 0 15px; }
-  .notif-panel { right: -8px; }
 }
 
 @media (max-width: 640px) {
@@ -2776,7 +2775,6 @@ table.table { width: 100%; border-collapse: separate; border-spacing: 0; font-si
   .signup-card { padding: 20px; border-radius: var(--radius-lg); }
   .plan-tile { padding: 15px; }
   .role-banner { flex-direction: column; align-items: flex-start; }
-  .notif-panel { width: calc(100vw - 28px); }
 }
 
 /* Absence de dépendance aux classes globales manquantes */
@@ -7855,3 +7853,46 @@ a.media-support-name:hover { text-decoration: underline; }
 }
 .notif-ring { animation: notif-ring-swing 1.2s ease-in-out 2; transform-origin: 50% 10%; }
 @media (prefers-reduced-motion: reduce) { .notif-ring { animation: none; } }
+
+/* Panneau de notifications sur téléphone : pleine largeur sous la barre du haut, jamais hors écran.
+   La barre du haut est le bloc de référence (la cloche est à droite, le panneau ne doit pas déborder à gauche). */
+@media (max-width: 640px) {
+  .notif-wrap { position: static; }
+  .notif-panel {
+    left: 12px; right: 12px; top: calc(100% + 8px); width: auto; max-width: none;
+    max-height: calc(100dvh - var(--topbar-h) - 24px); display: flex; flex-direction: column;
+  }
+  .notif-head { padding: 12px 12px 12px 16px; }
+  .notif-list { max-height: none; flex: 1 1 auto; min-height: 0; overflow-y: auto; -webkit-overflow-scrolling: touch; }
+  .notif-main { padding: 12px 6px 12px 14px; }
+}
+
+/* Réglages de la sonnerie (Paramètres > Sonnerie) */
+.sound-settings { margin-top: 18px; display: grid; gap: 18px; }
+.sound-settings.is-off { opacity: 0.55; }
+.sound-settings-block { min-width: 0; }
+.sound-settings-title { font-size: 12.5px; font-weight: 600; color: var(--ink-700); margin-bottom: 8px; }
+.sound-choices { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 8px; }
+.sound-choice {
+  display: flex; align-items: center; gap: 8px; min-height: 44px; padding: 10px 12px;
+  border-radius: 12px; border: 1px solid var(--line); background: var(--surface);
+  color: var(--ink-800); font-size: 13px; font-weight: 600; text-align: left; cursor: pointer;
+}
+.sound-choice[aria-pressed="true"] { border-color: var(--primary-700); background: var(--primary-soft); color: var(--primary-700); }
+.sound-choice:disabled { cursor: not-allowed; }
+.sound-choice-wide { max-width: 280px; }
+.sound-segment {
+  display: inline-flex; max-width: 100%; border: 1px solid var(--line); border-radius: 12px;
+  overflow: hidden; background: var(--surface);
+}
+.sound-segment button {
+  min-height: 44px; padding: 9px 20px; background: none; border: none; cursor: pointer;
+  font-size: 13px; font-weight: 600; color: var(--ink-600);
+}
+.sound-segment button + button { border-left: 1px solid var(--line); }
+.sound-segment button[aria-pressed="true"] { background: var(--primary-soft); color: var(--primary-700); }
+.sound-segment button:disabled { cursor: not-allowed; }
+@media (max-width: 640px) {
+  .sound-segment { display: flex; width: 100%; }
+  .sound-segment button { flex: 1; padding: 9px 8px; }
+}

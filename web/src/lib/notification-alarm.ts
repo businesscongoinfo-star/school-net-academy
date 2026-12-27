@@ -9,8 +9,23 @@
  */
 
 const STORAGE_KEY = 'sna.notificationSound';
-let context: AudioContext | null = null;
-let unlocked = false;
+const TONE_KEY = 'sna.notificationTone';
+const VOLUME_KEY = 'sna.notificationVolume';
+const VIBRATE_KEY = 'sna.notificationVibrate';
+
+export type AlarmTone = 'classique' | 'carillon' | 'sirene' | 'bip';
+export type AlarmVolume = 'faible' | 'normal' | 'fort';
+
+/** Sons proposés : fréquences (Hz), type d'onde, écart entre notes (s) et durée d'une note (s). */
+export const ALARM_TONES: Record<AlarmTone, { label: string; wave: OscillatorType; notes: number[]; step: number; length: number }> = {
+  classique: { label: 'Classique', wave: 'square', notes: [880, 1174, 880, 1174, 880, 1174], step: 0.22, length: 0.2 },
+  carillon: { label: 'Carillon', wave: 'sine', notes: [659, 784, 988, 784, 659, 784, 988, 784], step: 0.38, length: 0.55 },
+  sirene: { label: 'Sirène', wave: 'triangle', notes: [600, 1000, 600, 1000, 600, 1000], step: 0.45, length: 0.44 },
+  bip: { label: 'Bip simple', wave: 'sine', notes: [1000, 1000, 1000, 1000], step: 0.3, length: 0.16 },
+};
+
+/** Multiplicateur du niveau sonore (1 = normal). */
+const VOLUME_FACTOR: Record<AlarmVolume, number> = { faible: 0.45, normal: 1, fort: 1.8 };
 
 export function isAlarmEnabled(): boolean {
   try {
@@ -27,6 +42,51 @@ export function setAlarmEnabled(enabled: boolean): void {
     /* stockage indisponible : le réglage reste pour la session */
   }
 }
+
+function readStorage(key: string): string | null {
+  try {
+    return localStorage.getItem(key);
+  } catch {
+    return null;
+  }
+}
+
+function writeStorage(key: string, value: string): void {
+  try {
+    localStorage.setItem(key, value);
+  } catch {
+    /* stockage indisponible */
+  }
+}
+
+export function getAlarmTone(): AlarmTone {
+  const value = readStorage(TONE_KEY);
+  return value && value in ALARM_TONES ? (value as AlarmTone) : 'classique';
+}
+
+export function setAlarmTone(tone: AlarmTone): void {
+  writeStorage(TONE_KEY, tone);
+}
+
+export function getAlarmVolume(): AlarmVolume {
+  const value = readStorage(VOLUME_KEY);
+  return value === 'faible' || value === 'fort' ? value : 'normal';
+}
+
+export function setAlarmVolume(volume: AlarmVolume): void {
+  writeStorage(VOLUME_KEY, volume);
+}
+
+export function isVibrationEnabled(): boolean {
+  return readStorage(VIBRATE_KEY) !== 'off';
+}
+
+export function setVibrationEnabled(enabled: boolean): void {
+  writeStorage(VIBRATE_KEY, enabled ? 'on' : 'off');
+}
+
+let context: AudioContext | null = null;
+let unlocked = false;
 
 function ensureContext(): AudioContext | null {
   if (typeof window === 'undefined') return null;
@@ -49,7 +109,7 @@ if (typeof window !== 'undefined') {
   window.addEventListener('touchstart', unlock, options);
 }
 
-/** Trois séquences de deux tons, plus aiguës que la voix ambiante. */
+/** Joue la sonnerie choisie, au volume choisi, puis vibre si l'appareil le permet. */
 export function playAlarm(): void {
   if (!isAlarmEnabled()) return;
   const ctx = ensureContext();
@@ -57,22 +117,23 @@ export function playAlarm(): void {
   if (ctx.state === 'suspended') {
     void ctx.resume().catch(() => undefined);
   }
+  const pattern = ALARM_TONES[getAlarmTone()];
+  const peak = 0.18 * VOLUME_FACTOR[getAlarmVolume()];
   const start = ctx.currentTime + 0.05;
-  const tones = [880, 1174, 880, 1174, 880, 1174];
-  tones.forEach((frequency, index) => {
-    const at = start + index * 0.22;
+  pattern.notes.forEach((frequency, index) => {
+    const at = start + index * pattern.step;
     const oscillator = ctx.createOscillator();
     const gain = ctx.createGain();
-    oscillator.type = 'square';
+    oscillator.type = pattern.wave;
     oscillator.frequency.setValueAtTime(frequency, at);
     gain.gain.setValueAtTime(0.0001, at);
-    gain.gain.exponentialRampToValueAtTime(0.18, at + 0.02);
-    gain.gain.exponentialRampToValueAtTime(0.0001, at + 0.19);
+    gain.gain.exponentialRampToValueAtTime(peak, at + 0.02);
+    gain.gain.exponentialRampToValueAtTime(0.0001, at + pattern.length);
     oscillator.connect(gain).connect(ctx.destination);
     oscillator.start(at);
-    oscillator.stop(at + 0.2);
+    oscillator.stop(at + pattern.length + 0.02);
   });
-  if (typeof navigator !== 'undefined' && 'vibrate' in navigator) {
+  if (isVibrationEnabled() && typeof navigator !== 'undefined' && 'vibrate' in navigator) {
     try { navigator.vibrate([250, 120, 250, 120, 250]); } catch { /* vibration non prise en charge */ }
   }
 }

@@ -5,7 +5,7 @@ import { Link, useSearchParams } from 'react-router-dom';
 import {
   ArrowLeft, UserRound, ShieldCheck, Info, Save, KeyRound, Mail, Phone, BadgeCheck, GraduationCap,
   School, ExternalLink, MapPin, Bell, Download, Award, Database, HardDriveDownload, Loader2,
-  CheckCircle2, RefreshCw,
+  CheckCircle2, RefreshCw, BellRing,
 } from 'lucide-react';
 import { patch, post, put, get, ApiError } from '../lib/api';
 import { COUNTRIES } from '../lib/countries';
@@ -16,6 +16,7 @@ import { Avatar, Badge, Button, Card, Field, Input, PageHeader, Select, Tabs, Te
 import { formatDate } from '../lib/format';
 import { SecurityPanel } from '../components/SecurityPanel';
 import { NotificationsPanel } from '../components/NotificationsPanel';
+import { NotificationSoundCard } from '../components/notification-sound-card';
 import { SchoolBrandingCard } from '../components/school-branding';
 import { InstallAppCard } from '../components/install-app';
 import { useToast } from '../components/toast';
@@ -24,8 +25,8 @@ import { mergeContent, useSiteContent } from '../lib/content';
 import { StaticText } from '../components/static-text';
 
 
-type Section = 'profil' | 'etablissement' | 'bulletin' | 'notifications' | 'donnees' | 'securite' | 'application' | 'apropos';
-const SETTINGS_SECTIONS: Section[] = ['profil', 'etablissement', 'bulletin', 'notifications', 'donnees', 'securite', 'application', 'apropos'];
+type Section = 'profil' | 'sonnerie' | 'etablissement' | 'bulletin' | 'notifications' | 'donnees' | 'securite' | 'application' | 'apropos';
+const SETTINGS_SECTIONS: Section[] = ['profil', 'sonnerie', 'etablissement', 'bulletin', 'notifications', 'donnees', 'securite', 'application', 'apropos'];
 const SCHOOL_ADMIN_SECTIONS: Section[] = ['etablissement', 'bulletin', 'notifications', 'donnees'];
 const PLATFORM_SETTINGS_ROLE: Record<string, string> = {
   owner: 'Propriétaire plateforme', manager: 'Gestionnaire plateforme', support: 'Support plateforme',
@@ -160,6 +161,8 @@ export function Settings({ platformContext = false }: { platformContext?: boolea
           <div className="settings-nav">
             <button className={section === 'profil' ? 'active' : ''} onClick={() => setSection('profil')}>
               <UserRound size={15} />{<StaticText source={" Mon profil"} />}</button>
+            <button className={section === 'sonnerie' ? 'active' : ''} onClick={() => setSection('sonnerie')}>
+              <BellRing size={15} />{<StaticText source={" Sonnerie"} />}</button>
             {isSchoolAdmin && (
               <button className={section === 'etablissement' ? 'active' : ''} onClick={() => setSection('etablissement')}>
                 <School size={15} />{<StaticText source={" Établissement"} />}</button>
@@ -303,6 +306,8 @@ export function Settings({ platformContext = false }: { platformContext?: boolea
         )}
 
         {section === 'bulletin' && isSchoolAdmin && <ReportModelCard />}
+
+        {section === 'sonnerie' && <NotificationSoundCard />}
 
         {section === 'notifications' && isSchoolAdmin && <NotificationsPanel />}
 
