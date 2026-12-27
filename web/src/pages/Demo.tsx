@@ -54,7 +54,7 @@ export function Demo() {
       ? new Date(created.expiresAt).toLocaleDateString('fr-FR', { day: '2-digit', month: 'long', year: 'numeric' })
       : null;
     return (
-      <main className="signup-main demo-done" style={{ maxWidth: 560, margin: '48px auto', padding: 24 }}>
+      <main className="signup-main demo-page demo-done" style={{ maxWidth: 560, margin: '48px auto', padding: 24 }}>
         <Logo />
         <CheckCircle2 size={36} aria-hidden />
         <h1><StaticText source="Votre espace de démonstration est prêt" /></h1>
@@ -72,7 +72,7 @@ export function Demo() {
   }
 
   return (
-    <main className="signup-main" style={{ maxWidth: 560, margin: '48px auto', padding: 24 }}>
+    <main className="signup-main demo-page" style={{ maxWidth: 560, margin: '48px auto', padding: 24 }}>
       <Logo />
       <h1><StaticText source="Essayer School Net Academy" /></h1>
       <p>

@@ -8,7 +8,7 @@ import { useQuery } from '@tanstack/react-query';
 import { get } from './api';
 
 export type SiteContent = {
-  branding: { logoUrl: string };
+  branding: { logoUrl: string; iconUrl?: string };
   social: { facebook: string; instagram: string; linkedin: string; youtube: string; tiktok: string; x: string };
   video: { enabled: boolean; url: string; posterUrl: string; subtitlesUrl: string };
   hero: {
@@ -52,7 +52,7 @@ export const DEFAULT_CONTENT: SiteContent = {
     { value: '10', label: 'Copies de sauvegarde conservées' },
     { value: '100 %', label: 'Vos données exportables' },
   ],
-  branding: { logoUrl: '' },
+  branding: { logoUrl: '', iconUrl: '' },
   social: { facebook: '', instagram: '', linkedin: '', youtube: '', tiktok: '', x: '' },
   video: {
     enabled: true,

@@ -85,13 +85,25 @@ await step('sans logo validé : icônes par défaut, réponse non mise en cache'
   assert.equal(r.headers.get('cache-control'), 'no-cache');
   assert.equal(r.body.icons[0].src, '/icon-192.png');
 });
-await step('logo validé (PNG) : devient l’icône 192 et 512, les icônes par défaut restent en repli', async () => {
+await step('logo trop petit (1 px) : non déclaré comme icône, icônes par défaut', async () => {
   writeSection('branding', { logoUrl: `/api/content/assets/${PNG_ID}` }, 'pwa-owner');
   const r = await call(null, 'GET', '/manifest.webmanifest');
-  const [first, second] = r.body.icons;
-  assert.deepEqual(first, { src: `/api/content/assets/${PNG_ID}`, sizes: '192x192', type: 'image/png', purpose: 'any' });
-  assert.equal(second.sizes, '512x512');
-  assert.ok(r.body.icons.some((icon) => icon.src === '/icon-192.png'), 'repli présent');
+  assert.ok(!r.body.icons.some((icon) => icon.src === `/api/content/assets/${PNG_ID}`));
+  assert.ok(!r.body.icons.some((icon) => icon.sizes === '1x1'));
+  assert.equal(r.body.icons[0].src, '/icon-192.png');
+});
+await step('logo 192 px : déclaré avec sa taille réelle, icônes par défaut en repli', async () => {
+  const { readFileSync } = await import('node:fs');
+  const real = readFileSync(new URL('../web/public/icon-192.png', import.meta.url)).toString('base64');
+  const REAL_ID = 'fedcba9876543210fedcba9876543210';
+  run('INSERT OR REPLACE INTO site_content (key, value, updated_at, updated_by) VALUES (?, ?, ?, ?)',
+    `asset_${REAL_ID}`, JSON.stringify({ type: 'image/png', data: real }), stamp, 'pwa-owner');
+  writeSection('branding', { logoUrl: `/api/content/assets/${REAL_ID}` }, 'pwa-owner');
+  const r = await call(null, 'GET', '/manifest.webmanifest');
+  assert.deepEqual(r.body.icons[0], { src: `/api/content/assets/${REAL_ID}`, sizes: '192x192', type: 'image/png', purpose: 'any' });
+  assert.equal(r.body.icons.filter((icon) => icon.sizes === '192x192').length, 1, 'pas de doublon 192');
+  assert.ok(r.body.icons.some((icon) => icon.src === '/icon-512.png'), 'repli 512 présent');
+  assert.ok(r.body.icons.some((icon) => icon.src === '/icon-maskable-512.png'), 'repli maskable présent');
 });
 await step('logo SVG non autorisé : ignoré, icônes par défaut', async () => {
   writeSection('branding', { logoUrl: `/api/content/assets/${SVG_ID}` }, 'pwa-owner');

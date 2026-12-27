@@ -91,17 +91,19 @@ export function ContentTab({ canWrite, canManageBrand, canManageContacts, canMan
     );
   }
 
-  async function uploadImage(file: File, kind: 'logo' | 'illustration', square = false) {
+  async function uploadImage(file: File, kind: 'logo' | 'illustration', square = false, size = 400) {
     if (!['image/jpeg', 'image/png', 'image/webp'].includes(file.type)) throw new Error(__snaT('Choisissez une image JPG, PNG ou WebP.'));
-    const data = await prepareBrandingImage(file, kind === 'logo' ? { maxSize: 400, maxBytes: 80000, square } : { maxSize: 1200, maxBytes: 160000 });
+    const data = await prepareBrandingImage(file, kind === 'logo' ? { maxSize: size, maxBytes: size > 256 ? 80000 : 30000, square } : { maxSize: 1200, maxBytes: 160000 });
     return (await post<{ url: string }>('/platform/content/assets', { data })).url;
   }
   async function pickPlatformLogo(file?: File) {
     if (!file) return;
     setUploading(true);
     try {
-      const url = await uploadImage(file, 'logo', true);
-      setDraft((current) => ({ ...current, branding: { logoUrl: url } }));
+      // Deux variantes carrées : 512 px pour le logo, 192 px pour l'icône installée (tailles déclarées exactes).
+      const logoUrl = await uploadImage(file, 'logo', true, 512);
+      const iconUrl = await uploadImage(file, 'logo', true, 192);
+      setDraft((current) => ({ ...current, branding: { logoUrl, iconUrl } }));
     } catch (error) { toastError(error instanceof Error ? error.message : __snaT('Logo impossible à importer.')); }
     finally { setUploading(false); }
   }
@@ -228,7 +230,7 @@ export function ContentTab({ canWrite, canManageBrand, canManageContacts, canMan
             <label className="small strong">{<StaticText source={"Choisir ou remplacer le logo"} />}<input type="file" accept="image/jpeg,image/png,image/webp" disabled={!canManageBrand || uploading} style={{ display: 'block', marginTop: 8, maxWidth: '100%' }} onChange={(event) => { void pickPlatformLogo(event.target.files?.[0]); event.target.value = ''; }} />
             </label>
             {uploading && <p role="status" className="small muted">{<StaticText source={"Préparation du logo…"} />}</p>}
-            {draft.branding.logoUrl && <div><Button icon={Trash2} disabled={uploading} onClick={() => setDraft({ ...draft, branding: { logoUrl: '' } })}>{<StaticText source={"Rétablir le logo par défaut"} />}</Button></div>}
+            {draft.branding.logoUrl && <div><Button icon={Trash2} disabled={uploading} onClick={() => setDraft({ ...draft, branding: { logoUrl: '', iconUrl: '' } })}>{<StaticText source={"Rétablir le logo par défaut"} />}</Button></div>}
           </div>}
           {section === 'social' && canManageBrand && <div className="stack gap-16">
             <div><h3>{<StaticText source={"Réseaux sociaux"} />}</h3><p className="small muted">{<StaticText source={"Ajoutez les adresses HTTPS de vos pages officielles. Seuls les liens renseignés apparaîtront en bas de la page publique. Laissez un champ vide pour le masquer."} />}</p></div>

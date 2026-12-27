@@ -49,7 +49,7 @@ export const DEFAULT_CONTENT = {
     { value: '10', label: 'Copies de sauvegarde conservées' },
     { value: '100 %', label: 'Vos données exportables' },
   ],
-  branding: { logoUrl: '' },
+  branding: { logoUrl: '', iconUrl: '' },
   social: { facebook: '', instagram: '', linkedin: '', youtube: '', tiktok: '', x: '' },
   video: {
     enabled: true,
