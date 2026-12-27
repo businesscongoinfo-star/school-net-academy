@@ -7902,7 +7902,7 @@ a.media-support-name:hover { text-decoration: underline; }
 
 /* Invitation à installer l'application (non bloquante) */
 .install-invite {
-  position: fixed; left: 50%; bottom: max(12px, env(safe-area-inset-bottom)); transform: translateX(-50%);
+  position: fixed; left: 0; right: 0; margin: 0 auto; bottom: max(12px, env(safe-area-inset-bottom));
   z-index: 80; width: min(560px, calc(100vw - 24px)); display: flex; align-items: center; gap: 12px;
   padding: 12px 12px 12px 14px; background: var(--surface); color: var(--ink-900);
   border: 1px solid var(--line); border-radius: 16px; box-shadow: var(--shadow-lg);
@@ -7930,4 +7930,33 @@ a.media-support-name:hover { text-decoration: underline; }
   .install-invite-text { grid-column: 2; grid-row: 1; }
   .install-invite-close { grid-column: 3; grid-row: 1; align-self: start; }
   .install-invite-action { grid-column: 1 / -1; grid-row: 2; width: 100%; justify-content: center; }
+}
+
+/* ----------- Passe iPhone / iPad / petits téléphones ----------- */
+/* Barre d'état iPhone (application installée, fond transparent) : l'en-tête d'accueil
+   reste sous l'heure et l'antenne. Hors application, l'inset vaut 0. */
+.lp-nav { height: auto; padding-top: calc(12px + env(safe-area-inset-top, 0px)); padding-bottom: 12px; }
+
+/* Page « Essayer » : titre, texte et formulaire en colonne, sans débordement. */
+.signup-main.demo-page { flex-direction: column; align-items: stretch; justify-content: flex-start; width: 100%; box-sizing: border-box; }
+.signup-main.demo-page > * { min-width: 0; max-width: 100%; }
+
+/* Très petits écrans (320 à 400 px) : le nom de la plateforme passe sur deux lignes. */
+@media (max-width: 400px) {
+  .lp-nav { gap: 8px; padding-inline: 12px; }
+  .lp-nav .brand-text.brand-text-full strong { white-space: normal; font-size: 12px; line-height: 1.1; max-width: 104px; }
+  .lp-nav .lp-language select { max-width: 84px; }
+}
+
+/* Barre d'onglets du bas : colonnes qui rétrécissent (320 px), bouton QR qui passe à la ligne. */
+@media (max-width: 820px) {
+  .mobile-tabbar { grid-auto-columns: minmax(0, 1fr); }
+}
+.qr-camera-control { max-width: 100%; }
+.qr-camera-control .btn { max-width: 100%; white-space: normal; text-align: left; height: auto; min-height: 40px; }
+.global-progress { overflow: hidden; }
+
+/* Petits téléphones : un bouton long passe sur plusieurs lignes et grandit avec son texte. */
+@media (max-width: 400px) {
+  .btn { height: auto; min-height: 42px; white-space: normal; text-align: center; line-height: 1.2; padding-block: 9px; }
 }

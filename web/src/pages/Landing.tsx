@@ -430,7 +430,7 @@ export function Landing() {
               <a className="lp-guide-link" href={`/documents/${GUIDE_FILES[language]}`} download lang={language} dir={direction}><Download size={15} /> {t("Télécharger le guide de la plateforme")} <span>{GUIDE_LABELS[language]}</span></a>
             </div>
             <p className="lp-hero-link">
-              {t("Vous cherchez une école pour votre enfant ?")}{' '}
+              {t("Vous cherchez une école pour votre enfant ?").replace(' ?', '\u00a0?')}{' '}
               <Link to="/ecoles">{t("Parcourir les établissements")} <ArrowRight size={13} /></Link>
             </p>
             <div className="lp-hero-note">
