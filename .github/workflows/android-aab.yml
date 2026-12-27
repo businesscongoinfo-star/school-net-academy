@@ -42,13 +42,15 @@ jobs:
           distribution: temurin
           java-version: "17"
 
-      - name: SDK Android
-        uses: android-actions/setup-android@v3
-
-      - name: Outils Android (plateforme et build-tools attendus par Bubblewrap)
+      - name: Outils Android (SDK préinstallé sur l'image Ubuntu, plateforme et build-tools attendus par Bubblewrap)
         run: |
-          yes | sdkmanager --licenses > /dev/null
-          sdkmanager "platform-tools" "platforms;android-36" "build-tools;36.1.0"
+          SDK="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
+          echo "ANDROID_HOME=$SDK" >> "$GITHUB_ENV"
+          SDKMANAGER="$(command -v sdkmanager || true)"
+          if [ -z "$SDKMANAGER" ]; then SDKMANAGER="$SDK/cmdline-tools/latest/bin/sdkmanager"; fi
+          test -x "$SDKMANAGER" || { echo "sdkmanager introuvable dans $SDK" >&2; ls "$SDK" >&2 || true; exit 1; }
+          yes | "$SDKMANAGER" --licenses > /dev/null
+          "$SDKMANAGER" "platform-tools" "platforms;android-36" "build-tools;36.1.0"
 
       - name: Installer Bubblewrap 1.28.1
         run: npm install -g @bubblewrap/cli@1.28.1
@@ -66,7 +68,7 @@ jobs:
       - name: Configuration Bubblewrap (SDK et JDK déjà installés)
         run: |
           mkdir -p "$HOME/.bubblewrap"
-          node -e "require('fs').writeFileSync(process.env.HOME + '/.bubblewrap/config.json', JSON.stringify({ jdkPath: process.env.JAVA_HOME, androidSdkPath: process.env.ANDROID_HOME }))"
+          node -e "require('fs').writeFileSync(process.env.HOME + '/.bubblewrap/config.json', JSON.stringify({ jdkPath: process.env.JAVA_HOME, androidSdkPath: process.env.ANDROID_HOME || '/usr/local/lib/android/sdk' }))"
 
       - name: Générer le projet Android depuis le manifeste
         run: bubblewrap update --manifest=android/twa-manifest.json --directory=android --skipVersionUpgrade
