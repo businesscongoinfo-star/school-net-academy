@@ -7843,3 +7843,15 @@ a.media-support-name:hover { text-decoration: underline; }
   .print-sheet img { max-width: 100%; }
   .print-card-slot .idc img { display: block; }
 }
+
+/* Notification non lue : la cloche se balance légèrement (désactivé si réduction des mouvements). */
+@keyframes notif-ring-swing {
+  0%, 100% { transform: rotate(0); }
+  15% { transform: rotate(14deg); }
+  30% { transform: rotate(-12deg); }
+  45% { transform: rotate(8deg); }
+  60% { transform: rotate(-4deg); }
+  75% { transform: rotate(0); }
+}
+.notif-ring { animation: notif-ring-swing 1.2s ease-in-out 2; transform-origin: 50% 10%; }
+@media (prefers-reduced-motion: reduce) { .notif-ring { animation: none; } }
