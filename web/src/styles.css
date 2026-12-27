@@ -7899,3 +7899,35 @@ a.media-support-name:hover { text-decoration: underline; }
 
 /* Nom complet de la plateforme à côté d'un logo personnalisé : une seule ligne, jamais coupée. */
 .brand-text.brand-text-full strong { white-space: nowrap; }
+
+/* Invitation à installer l'application (non bloquante) */
+.install-invite {
+  position: fixed; left: 50%; bottom: max(12px, env(safe-area-inset-bottom)); transform: translateX(-50%);
+  z-index: 80; width: min(560px, calc(100vw - 24px)); display: flex; align-items: center; gap: 12px;
+  padding: 12px 12px 12px 14px; background: var(--surface); color: var(--ink-900);
+  border: 1px solid var(--line); border-radius: 16px; box-shadow: var(--shadow-lg);
+  animation: popIn 0.16s ease-out;
+}
+.install-invite-icon {
+  flex: none; width: 36px; height: 36px; border-radius: 10px; display: grid; place-items: center;
+  background: var(--primary-soft, #e6eefb); color: var(--primary, #1d4390);
+}
+.install-invite-text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; font-size: 13px; line-height: 1.35; }
+.install-invite-text strong { font-size: 14px; }
+.install-invite-text span { color: var(--ink-500); }
+.install-invite-action { flex: none; }
+.install-invite-close {
+  flex: none; width: 32px; height: 32px; display: grid; place-items: center; border: 0; border-radius: 8px;
+  background: transparent; color: var(--ink-500); cursor: pointer;
+}
+.install-invite-close:hover { background: var(--surface-2); color: var(--ink-900); }
+@media (max-width: 480px) {
+  .install-invite {
+    display: grid; grid-template-columns: auto 1fr auto; align-items: center; gap: 10px 12px;
+    bottom: max(8px, env(safe-area-inset-bottom));
+  }
+  .install-invite-icon { grid-column: 1; grid-row: 1; }
+  .install-invite-text { grid-column: 2; grid-row: 1; }
+  .install-invite-close { grid-column: 3; grid-row: 1; align-self: start; }
+  .install-invite-action { grid-column: 1 / -1; grid-row: 2; width: 100%; justify-content: center; }
+}

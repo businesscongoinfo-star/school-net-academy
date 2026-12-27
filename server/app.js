@@ -71,7 +71,7 @@ import pushRoutes from './routes/push.js';
 import newsletterRoutes from './routes/newsletter.js';
 import ministryRoutes from './routes/ministry.js';
 import testimonialRoutes from './routes/testimonials.js';
-import { installManifest } from './pwaManifest.js';
+import { installManifest, platformLogoImage } from './pwaManifest.js';
 import aiRoutes from './routes/ai.js';
 import tutorRoutes from './routes/tutor.js';
 import dictionaryRoutes from './routes/dictionary.js';
@@ -955,6 +955,16 @@ app.use('/api', (req, res) => {
 app.get('/manifest.webmanifest', (_req, res) => {
   res.setHeader('Cache-Control', 'no-cache');
   res.type('application/manifest+json').send(JSON.stringify(installManifest()));
+});
+
+// Icône iPhone / iPad (« Sur l'écran d'accueil ») : Safari ignore le manifeste et lit
+// ce fichier. Il suit le logo plateforme validé, en PNG. Sans logo PNG, on laisse
+// servir l'icône par défaut du dossier public.
+app.get('/apple-touch-icon.png', (_req, res, next) => {
+  const logo = platformLogoImage();
+  if (!logo || logo.type !== 'image/png') return next();
+  res.setHeader('Cache-Control', 'no-cache');
+  res.type('image/png').send(logo.buffer);
 });
 
 if (fs.existsSync(DIST_DIR)) {

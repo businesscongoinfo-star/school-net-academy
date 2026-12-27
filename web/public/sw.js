@@ -219,7 +219,7 @@ self.addEventListener('fetch', (event) => {
   if (request.method !== 'GET') return;
   const url = new URL(request.url);
   if (url.origin !== self.location.origin) return;
-  if (url.pathname === '/manifest.webmanifest') {
+  if (url.pathname === '/manifest.webmanifest' || url.pathname === '/apple-touch-icon.png') {
     // Réseau d'abord : un logo changé par la plateforme doit atteindre l'installation.
     event.respondWith(networkFirst(request));
     return;

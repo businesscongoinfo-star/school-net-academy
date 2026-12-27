@@ -12,6 +12,7 @@ import { AppShell } from './components/layout';
 import { StaticI18nAttributes } from './components/static-i18n-attributes';
 import { ErrorBoundary } from './components/error-boundary';
 import { Logo } from './components/logo';
+import { InstallInvite } from './components/install-invite';
 import { PageSkeleton } from './components/ui';
 import { Landing } from './pages/Landing';
 import { Login } from './pages/Login';
@@ -401,6 +402,7 @@ export function App() {
 
         <Route path="*" element={<Suspense fallback={<Splash />}><NotFound /></Suspense>} />
       </Routes>
+      <InstallInvite />
     </ErrorBoundary>
   );
 }
