@@ -1,11 +1,13 @@
 import { useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Bell, CheckCheck, CreditCard, Megaphone, Sparkles, UserPlus, X } from 'lucide-react';
+import { Bell, BellRing, CheckCheck, CreditCard, Megaphone, Sparkles, UserPlus, Volume2, VolumeX, X } from 'lucide-react';
 import { del, get, post } from '../lib/api';
 import { relativeTime } from '../lib/format';
 import type { NotificationItem } from '../lib/types';
 import { StaticText } from './static-text';
+import { useToast } from './toast';
+import { flashTitle, isAlarmEnabled, playAlarm, setAlarmEnabled, stopFlash } from '../lib/notification-alarm';
 
 
 
@@ -21,13 +23,40 @@ export function NotificationsBell() {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const [open, setOpen] = useState(false);
+  const [soundOn, setSoundOn] = useState(() => isAlarmEnabled());
   const ref = useRef<HTMLDivElement>(null);
+  const toast = useToast();
+  // Identifiants déjà connus : seule une notification réellement nouvelle sonne.
+  const seenIds = useRef<Set<string> | null>(null);
 
   const { data } = useQuery({
     queryKey: ['notifications'],
     queryFn: () => get<{ items: NotificationItem[]; unread: number }>('/notifications'),
-    refetchInterval: 60_000,
+    // Rafraîchissement rapide : une notification arrive en quelques secondes, même sans recharger la page.
+    refetchInterval: 20_000,
+    refetchOnWindowFocus: true,
   });
+
+  useEffect(() => {
+    const items = data?.items;
+    if (!items) return;
+    if (seenIds.current === null) {
+      // Premier chargement : on mémorise sans sonner (les anciennes ne doivent pas réveiller la personne).
+      seenIds.current = new Set(items.map((item) => item.id));
+      return;
+    }
+    const fresh = items.filter((item) => !seenIds.current!.has(item.id) && !item.readAt);
+    items.forEach((item) => seenIds.current!.add(item.id));
+    if (fresh.length === 0) return;
+    playAlarm();
+    flashTitle(data?.unread ?? fresh.length);
+    const first = fresh[0];
+    toast.info(first.title, fresh.length > 1 ? `${fresh.length} nouvelles notifications` : first.body ?? undefined);
+  }, [data, toast]);
+
+  useEffect(() => {
+    if (open) stopFlash();
+  }, [open]);
 
   useEffect(() => {
     if (!open) return;
@@ -66,7 +95,7 @@ export function NotificationsBell() {
         onClick={() => setOpen((value) => !value)}
         aria-expanded={open}
       >
-        <Bell size={17} />
+        {unread > 0 ? <BellRing size={17} className="notif-ring" /> : <Bell size={17} />}
         {unread > 0 && <span className="notif-dot">{unread > 9 ? '9+' : unread}</span>}
       </button>
 
@@ -79,6 +108,21 @@ export function NotificationsBell() {
                 <button type="button" className="link-btn" onClick={() => readAll.mutate()}>
                   <CheckCheck size={13} />{<StaticText source={" Tout lire"} />}</button>
               )}
+              <button
+                type="button"
+                className="icon-btn"
+                aria-pressed={soundOn}
+                aria-label={soundOn ? 'Désactiver la sonnerie' : 'Activer la sonnerie'}
+                title={soundOn ? 'Sonnerie activée' : 'Sonnerie désactivée'}
+                onClick={() => {
+                  const next = !soundOn;
+                  setAlarmEnabled(next);
+                  setSoundOn(next);
+                  if (next) playAlarm();
+                }}
+              >
+                {soundOn ? <Volume2 size={14} /> : <VolumeX size={14} />}
+              </button>
               <button type="button" className="icon-btn" onClick={() => setOpen(false)} aria-label="Fermer" data-sna-i18n-aria-label={"Fermer"}>
                 <X size={14} />
               </button>
