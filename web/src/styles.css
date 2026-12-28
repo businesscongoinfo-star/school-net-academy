@@ -7991,7 +7991,7 @@ a.media-support-name:hover { text-decoration: underline; }
 .shell:has(> .impersonation-banner) > .main { flex: 1 1 100%; }
 .impersonation-banner {
   position: sticky; top: 0; z-index: 90; flex: 0 0 100%; order: -1; width: 100%; box-sizing: border-box; display: flex; align-items: center; justify-content: center; flex-wrap: wrap;
-  gap: 12px; padding: 10px 16px; background: #fff4e5; color: #7a3e00; border-bottom: 2px solid #f59e0b;
+  gap: 12px; padding: calc(10px + env(safe-area-inset-top, 0px)) 16px 10px; background: #fff4e5; color: #7a3e00; border-bottom: 2px solid #f59e0b;
   font-size: 13px; font-weight: 600; text-align: center;
 }
 .impersonation-banner span { max-width: 900px; }
@@ -8057,4 +8057,50 @@ a.media-support-name:hover { text-decoration: underline; }
   .payment-gateway-select { max-width: none; width: 100%; }
   .payment-method-buttons .btn { flex: 1 1 auto; }
   .payment-cell-toggle .btn { width: 100%; min-height: 42px; justify-self: stretch; justify-content: center; }
+}
+
+/* ----- Application installée (PWA) : barres collées et fenêtre sur ordinateur -----
+   Une barre collée en haut réserve la zone de l'heure et de l'antenne (iPhone, barre
+   d'état translucide). Hors application installée, les insets valent 0 : rien ne change. */
+.pub-nav { height: calc(68px + env(safe-area-inset-top, 0px)); padding-top: env(safe-area-inset-top, 0px); }
+@media (max-width: 900px) {
+  .pub-nav { height: calc(62px + env(safe-area-inset-top, 0px)); }
+}
+.plat-page .plat-topbar { padding-top: calc(16px + env(safe-area-inset-top, 0px)); }
+@media (max-width: 980px) {
+  .plat-page .plat-topbar { padding-top: calc(10px + env(safe-area-inset-top, 0px)); }
+}
+/* Téléphone : l'en-tête de page (170 px) défile ; la barre de l'application reste collée. */
+@media (max-width: 720px) {
+  .plat-page .plat-topbar { position: static; }
+}
+
+/* Fenêtre installée sur ordinateur (window-controls-overlay) : la barre du haut occupe
+   la zone de titre et laisse la place aux boutons de fenêtre (à droite sous Windows,
+   à gauche sous macOS). */
+@media (display-mode: window-controls-overlay) {
+  .topbar {
+    height: calc(var(--topbar-h) + env(titlebar-area-height, 0px));
+    padding-top: env(titlebar-area-height, 0px);
+    padding-left: calc(28px + env(titlebar-area-x, 0px));
+    padding-right: calc(100vw - env(titlebar-area-x, 0px) - env(titlebar-area-width, 100vw) + 28px);
+    -webkit-app-region: drag;
+  }
+  .topbar a, .topbar button, .topbar input, .topbar select, .topbar label { -webkit-app-region: no-drag; }
+  .sidebar { padding-top: calc(18px + env(titlebar-area-height, 0px)); }
+  .pub-nav {
+    height: calc(68px + env(titlebar-area-height, 0px));
+    padding-top: env(titlebar-area-height, 0px);
+    padding-left: calc(40px + env(titlebar-area-x, 0px));
+    padding-right: calc(100vw - env(titlebar-area-x, 0px) - env(titlebar-area-width, 100vw) + 40px);
+    -webkit-app-region: drag;
+  }
+  .pub-nav a, .pub-nav button, .pub-nav input, .pub-nav select { -webkit-app-region: no-drag; }
+  .lp-nav {
+    padding-top: calc(12px + env(safe-area-inset-top, 0px) + env(titlebar-area-height, 0px));
+    padding-left: calc(40px + env(titlebar-area-x, 0px));
+    padding-right: calc(100vw - env(titlebar-area-x, 0px) - env(titlebar-area-width, 100vw) + 40px);
+    -webkit-app-region: drag;
+  }
+  .lp-nav a, .lp-nav button, .lp-nav input, .lp-nav select { -webkit-app-region: no-drag; }
 }
