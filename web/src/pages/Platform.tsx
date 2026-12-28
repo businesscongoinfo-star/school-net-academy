@@ -80,7 +80,7 @@ const TABS: { id: TabId; label: string; icon: typeof Building2 }[] = [
 const ROLE_CAPS: Record<PlatformRole, TabId[]> = {
   owner: ['overview', 'tenants', 'modules', 'health', 'views', 'preview', 'support', 'audit', 'staff', 'ministries', 'bulletins', 'examens', 'subscriptions', 'newsletter', 'sms', 'integrations', 'content', 'payments'],
   manager: ['overview', 'tenants', 'modules', 'health', 'support', 'audit', 'staff', 'ministries', 'bulletins', 'examens', 'subscriptions', 'newsletter', 'sms', 'integrations', 'content', 'payments'],
-  support: ['overview', 'tenants', 'health', 'support', 'staff', 'ministries', 'bulletins', 'sms', 'integrations'],
+  support: ['overview', 'tenants', 'health', 'support', 'staff', 'ministries', 'bulletins', 'sms'],
   finance: ['overview', 'tenants', 'support', 'subscriptions', 'sms', 'payments'],
   marketing: ['overview', 'newsletter', 'content'],
   closer: ['overview', 'tenants'],
@@ -655,12 +655,11 @@ export function Platform() {
         {activeTab === 'sms' && (
           <SmsTab
             canManage={['owner', 'manager'].includes(role)}
-            canConfigureSms={['owner', 'manager', 'support'].includes(role)}
             canRetry={['owner', 'manager', 'support'].includes(role)}
             canToggleMessaging={role === 'owner'}
           />
         )}
-        {activeTab === 'integrations' && <IntegrationsTab role={role} />}
+        {activeTab === 'integrations' && <IntegrationsTab />}
         {activeTab === 'payments' && (
           <PaymentsTab canConfigure={['owner', 'manager'].includes(role)} canWrite={['owner', 'manager', 'finance'].includes(role)} />
         )}
@@ -4061,7 +4060,7 @@ function isTwilioComplianceApprovalError(message: string | null | undefined) {
   return /primary compliance profile.*not approved|compliance profile.*not approved|trust hub|kyc/i.test(message ?? '');
 }
 
-function SmsTab({ canManage, canConfigureSms, canRetry, canToggleMessaging }: { canManage: boolean; canConfigureSms: boolean; canRetry: boolean; canToggleMessaging: boolean }) {
+function SmsTab({ canManage, canRetry, canToggleMessaging }: { canManage: boolean; canRetry: boolean; canToggleMessaging: boolean }) {
   const __snaLanguage = useLanguage();
   const __snaT = (text: string, values?: Readonly<Record<string, string | number>>) => translate(__snaLanguage, text, values);
   const { success, error: toastError } = useToast();
@@ -4374,7 +4373,7 @@ function SmsTab({ canManage, canConfigureSms, canRetry, canToggleMessaging }: { 
         )}
       </div>
 
-      {canConfigureSms && (
+      {canManage && (
         <Card>
           <div className="card-head">
             <h3>{<StaticText source={"Passerelle SMS"} />}</h3>
@@ -5445,9 +5444,7 @@ function GmailInboxCard() {
   );
 }
 
-function IntegrationsTab({ role }: { role: PlatformRole }) {
-  // Le support gère la messagerie (e-mail, SMS) ; le reste est réservé au propriétaire et au responsable.
-  const coreAccess = role === 'owner' || role === 'manager';
+function IntegrationsTab() {
   const __snaLanguage = useLanguage();
   const __snaT = (text: string, values?: Readonly<Record<string, string | number>>) => translate(__snaLanguage, text, values);
   const { success, error: toastError } = useToast();
@@ -5718,7 +5715,7 @@ function IntegrationsTab({ role }: { role: PlatformRole }) {
 
   return (
     <div className="stack gap-16">
-      {coreAccess && <AccessRequestsPanel />}
+      <AccessRequestsPanel />
 
       <div className="grid grid-cards">
         <Card className="card-pad">
@@ -6046,11 +6043,10 @@ function IntegrationsTab({ role }: { role: PlatformRole }) {
         </div>
       </Card>
 
-      {coreAccess && <GmailInboxCard />}
+      <GmailInboxCard />
 
-      {coreAccess && <PaymentsIntegrationCard />}
+      <PaymentsIntegrationCard />
 
-      {coreAccess && (
       <Card>
         <div className="card-head">
           <div>
@@ -6127,9 +6123,7 @@ function IntegrationsTab({ role }: { role: PlatformRole }) {
           )}
         </div>
       </Card>
-      )}
 
-      {coreAccess && (
       <Card>
         <div className="card-head">
           <div>
@@ -6166,7 +6160,6 @@ function IntegrationsTab({ role }: { role: PlatformRole }) {
           )}
         </div>
       </Card>
-      )}
 
       <Card>
         <div className="card-head">
