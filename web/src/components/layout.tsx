@@ -288,6 +288,12 @@ export function AppShell() {
   return (
     <div className="shell">
       <a className="skip-link" href="#contenu-principal">{<StaticText source={"Aller au contenu principal"} />}</a>
+      {user.impersonation?.active && (
+        <div className="impersonation-banner" role="alert">
+          <span><StaticText source={"Accès d’assistance en cours : vous consultez l’espace de cet établissement. Les retraits, les réglages financiers et la sécurité du compte sont bloqués."} /></span>
+          <button type="button" className="btn btn-secondary btn-sm" onClick={() => { void logout(); }}>{<StaticText source={"Fermer l’accès"} />}</button>
+        </div>
+      )}
       <div className="global-progress" data-active={fetching > 0} aria-hidden="true">
         <span />
       </div>
