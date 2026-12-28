@@ -129,6 +129,20 @@ export async function requestPasswordRecovery(email, redirectTo) {
   }
 }
 
+/**
+ * Vérifie un couple e-mail / mot de passe auprès de Supabase Auth. Renvoie
+ * l'utilisateur Supabase (avec sa date de modification) ou null, sans lever d'erreur.
+ */
+export async function signInWithPassword(email, password) {
+  if (!supabaseAuthEnabled || !email || !password) return null;
+  try {
+    const session = await gotrue('/token?grant_type=password', { method: 'POST', body: { email, password }, timeout: 8_000 });
+    return session?.user ?? null;
+  } catch {
+    return null;
+  }
+}
+
 /** Vérifie un jeton d'accès Supabase et renvoie l'utilisateur associé. */
 export async function userFromAccessToken(accessToken) {
   if (!supabaseAuthEnabled || !accessToken) return null;

@@ -21,7 +21,7 @@ import { parseBody, asyncHandler, HttpError, badRequest, forbidden } from '../he
 import { tenantPublic, accessStateFor, tenantOf } from '../platform.js';
 import {
   supabaseAuthEnabled, requestPasswordRecovery, userFromAccessToken, setPasswordWithAccessToken,
-  syncAuthUser, updateAuthPassword, logEvent,
+  syncAuthUser, updateAuthPassword, logEvent, signInWithPassword,
 } from '../supabase.js';
 import { sendMail, resetEmail, passwordChangedEmail, renderEmail } from '../mailer.js';
 import { supportContact } from '../content.js';
@@ -252,6 +252,33 @@ class LoginStepError extends Error {
   }
 }
 
+/**
+ * Repli quand le mot de passe local ne correspond pas : Supabase Auth accepte-t-il
+ * ce mot de passe pour ce compte ? Accepté seulement si le compte Supabase n'a pas
+ * été modifié avant le dernier changement local : un ancien mot de passe ne peut
+ * donc pas rétablir un changement local plus récent (réinitialisation par l'administration).
+ */
+async function passwordConfirmedBySupabase(user, password) {
+  if (!supabaseAuthEnabled || user.role === 'student' || isParentManagedStudent(user.id)) return false;
+  const remote = await signInWithPassword(user.email, password);
+  if (!remote) return false;
+  const remoteAt = Date.parse(remote.updated_at ?? remote.created_at ?? '') || 0;
+  const localAt = Date.parse(user.updated_at ?? '') || 0;
+  return !(localAt && remoteAt < localAt);
+}
+
+/** Aligne la copie locale sur le mot de passe confirmé par Supabase (non bloquant). */
+function resyncLocalPassword(user, password) {
+  try {
+    const nextHash = hashPassword(password);
+    run('UPDATE users SET password_hash = ?, updated_at = ? WHERE id = ?', nextHash, now(), user.id);
+    markDirty();
+    user.password_hash = nextHash;
+  } catch (error) {
+    console.warn('[login] resynchronisation du mot de passe local non enregistrée :', error?.message ?? error);
+  }
+}
+
 async function loginHandler(req, res, trace) {
   const { email, password } = parseBody(loginSchema, req.body);
   trace.step = 'DONNEES';
@@ -280,7 +307,14 @@ async function loginHandler(req, res, trace) {
   // Même réponse pour une adresse inconnue ou un mot de passe erroné : ne pas
   // permettre l'énumération des comptes. Toujours effectuer un calcul scrypt.
   trace.step = 'MDP';
-  if (!user || !verifyPassword(password, user.password_hash)) {
+  let passwordOk = Boolean(user) && verifyPassword(password, user.password_hash);
+  if (user && !passwordOk) {
+    // Copie locale désynchronisée (restauration, changement ailleurs) : on vérifie
+    // auprès de Supabase Auth, qui reçoit le mot de passe à chaque connexion réussie.
+    passwordOk = await passwordConfirmedBySupabase(user, password);
+    if (passwordOk) resyncLocalPassword(user, password);
+  }
+  if (!user || !passwordOk) {
     if (!user) verifyPassword(password, UNKNOWN_USER_HASH);
     trace.step = 'ECHEC';
     const attempts = await counterAdd(limit, LOGIN_WINDOW_MS, 'ECHEC');

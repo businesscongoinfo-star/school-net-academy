@@ -148,6 +148,12 @@ const server = http.createServer(async (req, res) => {
 
   // Supabase Auth (miroir) : création/idempotence factices.
   if (url.pathname === '/auth/v1/admin/users') return json(res, 200, { id: `auth_${Math.random().toString(36).slice(2, 8)}` });
+  if (url.pathname === '/auth/v1/token' && url.searchParams.get('grant_type') === 'password') {
+    // Simulation de Supabase Auth : un seul compte, mot de passe et date de modification fixés par l'environnement.
+    const ok = body.email === process.env.MOCK_AUTH_EMAIL && body.password === process.env.MOCK_AUTH_PASSWORD;
+    if (!ok) return json(res, 400, { error: 'invalid_grant', error_description: 'Invalid login credentials' });
+    return json(res, 200, { access_token: 'x', user: { id: 'auth_qa', email: body.email, updated_at: process.env.MOCK_AUTH_UPDATED } });
+  }
   if (url.pathname.startsWith('/auth/v1/')) return json(res, 200, { ok: true });
   if (url.pathname.startsWith('/rest/v1/')) return json(res, 201, []);
 
