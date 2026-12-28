@@ -12,6 +12,7 @@ import { Logo } from '../components/logo';
 import { NewsletterForm } from '../components/newsletter-form';
 import { TestimonialsSection } from '../components/testimonials';
 import { AiChat } from '../components/ai-chat';
+import { ScrollJump } from '../components/scroll-jump';
 import { COUNTRIES, formatCurrency } from '../lib/countries';
 import { contactHref, DEFAULT_CONTENT, mergeContent, useSiteContent } from '../lib/content';
 import { PUBLIC_COPY, type PublicLanguage } from '../lib/public-languages';
@@ -1090,6 +1091,7 @@ export function Landing() {
         <div className="copy">© {new Date().getFullYear()} School Net Academy. {t("Tous droits réservés.")}</div>
       </footer>
 
+      <ScrollJump />
       <AiChat />
     </div>
   );

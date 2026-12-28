@@ -6,6 +6,8 @@ import { LANDING_TRANSLATIONS } from './landing-translations';
 
 /** Traductions statiques des pages de gestion, des dossiers et de l’annuaire. */
 export const PAGE_TRANSLATIONS: Record<string, UiTranslation> = {
+  "Revenir en haut de la page": ["Back to top of the page", "Rudi juu ya ukurasa", "العودة إلى أعلى الصفحة", "Voltar ao topo da página"],
+  "Aller en bas de la page": ["Go to the bottom of the page", "Nenda chini ya ukurasa", "الانتقال إلى أسفل الصفحة", "Ir para o fim da página"],
   "Accès d’assistance en cours : vous consultez l’espace de cet établissement. Les retraits, les réglages financiers et la sécurité du compte sont bloqués.": ["Support access in progress: you are viewing this school's space. Withdrawals, financial settings and account security are blocked.", "Ufikiaji wa msaada unaendelea: unaona nafasi ya shule hii. Uondoaji, mipangilio ya fedha na usalama wa akaunti vimezuiwa.", "وصول الدعم جارٍ: أنت تطّلع على مساحة هذه المدرسة. عمليات السحب والإعدادات المالية وأمان الحساب محظورة.", "Acesso de apoio em curso: está a ver o espaço desta escola. Levantamentos, definições financeiras e segurança da conta estão bloqueados."],
   "Fermer l’accès": ["Close access", "Funga ufikiaji", "إغلاق الوصول", "Fechar acesso"],
   "School Net Academy": ["School Net Academy", "School Net Academy", "School Net Academy", "School Net Academy"],
