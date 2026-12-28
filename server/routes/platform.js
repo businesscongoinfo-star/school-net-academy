@@ -26,8 +26,8 @@ import { demoState, purgeDemoData, demoSeedAllowed } from '../demo.js';
 import { monerailsConfig, testMonerails, providersPublic, createSelfTestSession } from '../momo.js';
 import { activateSubscription, addCalendarMonths, startSubscriptionCheckout } from '../subscriptions.js';
 import {
-  ADAPTERS, countriesTable, providers, setCountry,
-  withdrawalPolicy, setWithdrawalPolicy,
+  ADAPTERS, countriesTable, providers, gateways, createGateway, updateGateway, deleteGateway,
+  setCountryRule, withdrawalPolicy, setWithdrawalPolicy,
 } from '../paymentNetwork.js';
 import { pendingWithdrawals, publicWithdrawal, decideWithdrawal } from '../wallet.js';
 import { syncAuthUser, deleteAuthUser, supabaseStatus, logEvent } from '../supabase.js';
@@ -2344,21 +2344,69 @@ router.get('/payment-network', requirePlatform('manager', 'finance', 'support'),
   res.json({
     countries: countriesTable(),
     providers: providers(),
+    gateways: gateways(),
     adapters: ADAPTERS,
+    methods: ['mobile_money', 'card'],
     withdrawal: withdrawalPolicy(),
   });
+}));
+
+/** Champs d'une passerelle. Tous facultatifs : une modification ne touche que ce qui est envoyé. */
+const gatewayFields = z.object({
+  label: z.string().max(80).optional(),
+  adapter: z.string().max(40).optional(),
+  enabled: z.boolean().optional(),
+  priority: z.coerce.number().int().min(0).max(999).optional(),
+  countries: z.union([z.array(z.string().max(3)).max(60), z.string().max(400)]).optional(),
+  methods: z.object({ mobile_money: z.boolean().optional(), card: z.boolean().optional() }).optional(),
+  apiKey: z.string().max(200).nullable().optional(),
+  webhookSecret: z.string().max(200).nullable().optional(),
+  baseUrl: z.string().max(200).nullable().optional(),
+  note: z.string().max(200).nullable().optional(),
+});
+
+/** Ajoute une passerelle de paiement (Monerails est déjà intégrée). */
+router.post('/payment-network/gateways', requirePlatform('owner', 'manager'), asyncHandler(async (req, res) => {
+  const data = parseBody(gatewayFields, req.body);
+  const gateway = createGateway(data);
+  recordAudit({
+    req, action: 'plateforme.passerelle_creee', entity: 'payment_gateway', entityId: gateway.id,
+    after: { label: gateway.label, adapter: gateway.adapter, enabled: gateway.enabled, countries: gateway.countries, methods: gateway.methods },
+  });
+  res.status(201).json({ gateway });
+}));
+
+/** Modifie une passerelle (Monerails : seulement son interrupteur ici). Les secrets masqués ne sont pas réécrits. */
+router.put('/payment-network/gateways/:id', requirePlatform('owner', 'manager'), asyncHandler(async (req, res) => {
+  const data = parseBody(gatewayFields, req.body);
+  const gateway = updateGateway(req.params.id, data);
+  recordAudit({
+    req, action: 'plateforme.passerelle_modifiee', entity: 'payment_gateway', entityId: req.params.id,
+    after: { enabled: gateway.enabled, priority: gateway.priority, countries: gateway.countries, methods: gateway.methods, ready: gateway.ready },
+  });
+  res.json({ gateway });
+}));
+
+router.delete('/payment-network/gateways/:id', requirePlatform('owner', 'manager'), asyncHandler(async (req, res) => {
+  deleteGateway(req.params.id);
+  recordAudit({ req, action: 'plateforme.passerelle_supprimee', entity: 'payment_gateway', entityId: req.params.id });
+  res.json({ ok: true });
 }));
 
 router.put('/payment-network/country', requirePlatform('owner', 'manager'), asyncHandler(async (req, res) => {
   const data = parseBody(z.object({
     code: z.string().length(2),
-    enabled: z.boolean(),
+    enabled: z.boolean().optional(),
     note: z.string().max(200).nullable().optional(),
+    gatewayId: z.string().max(60).nullable().optional(),
+    methods: z.object({ mobile_money: z.boolean().optional(), card: z.boolean().optional() }).optional(),
   }), req.body);
-  const country = setCountry(data.code, data.enabled, data.note ?? null);
+  const country = setCountryRule(data.code, data);
   recordAudit({
     req, action: 'plateforme.pays_paiement', entity: 'country', entityId: data.code,
-    after: { enabled: data.enabled, note: data.note ?? null },
+    after: {
+      enabled: country.enabled, note: country.note, gatewayId: country.gatewayId, methods: country.methods,
+    },
   });
   res.json({ country });
 }));

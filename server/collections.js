@@ -58,7 +58,8 @@ export async function startSchoolCheckout({
   successUrl, cancelUrl, msisdn = null, reference = null,
   operator = null, quote = null,
 }) {
-  const target = collectionTarget(tenant);
+  // Avec un opérateur : Mobile Money. Sans opérateur : page hébergée (tous moyens), vérifié seulement « au moins un moyen autorisé ».
+  const target = collectionTarget(tenant, { method: operator ? 'mobile_money' : null });
   if (!target.ok) return { ok: false, error: target.reason };
   if (target.provider.adapter !== 'monerails') {
     return { ok: false, error: 'Monerails est l’unique prestataire autorisé pour un paiement en ligne.' };

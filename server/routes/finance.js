@@ -1840,7 +1840,8 @@ router.post('/invoices/:id/checkout-session', asyncHandler(async (req, res) => {
   if (!settingsOf(schoolId).onlineCollection || !tenantFeatureEnabled(schoolId, 'paiements_famille_en_ligne')) throw badRequest("Le paiement en ligne des frais scolaires est désactivé pour cet établissement.");
   const tenant = get('SELECT * FROM tenants WHERE id = ?', schoolId);
   if (!onlineCountry(tenant?.country_code)) throw badRequest('Le pays de l’établissement doit être renseigné avant le paiement en ligne.');
-  const target = collectionTarget(tenant);
+  // Route Mobile Money : l'opérateur est obligatoire.
+  const target = collectionTarget(tenant, { method: 'mobile_money' });
   if (!target.ok) throw badRequest(target.reason);
   const provider = target.provider.adapter;
   const providerConfig = providerPublic(provider);
