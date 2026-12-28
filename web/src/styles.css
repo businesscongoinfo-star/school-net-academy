@@ -8104,3 +8104,17 @@ a.media-support-name:hover { text-decoration: underline; }
   }
   .lp-nav a, .lp-nav button, .lp-nav input, .lp-nav select { -webkit-app-region: no-drag; }
 }
+
+/* Flèche de l'accueil public : descend en bas de page, remonte en haut d'un clic.
+   Placée au-dessus de l'assistant IA (en bas à droite) et de l'invitation d'installation. */
+.scroll-jump {
+  position: fixed; right: 22px; bottom: 80px; z-index: 69;
+  width: 44px; height: 44px; display: grid; place-items: center;
+  border: 1px solid var(--line); border-radius: 999px; background: #fff; color: #1d4390;
+  box-shadow: var(--shadow-lg); cursor: pointer;
+}
+.scroll-jump:hover { background: #f4f7fb; }
+.scroll-jump:focus-visible { outline: 3px solid #1d4390; outline-offset: 3px; }
+@media (max-width: 480px) {
+  .scroll-jump { right: 14px; bottom: 78px; }
+}
