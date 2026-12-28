@@ -18,7 +18,7 @@ import { hasStaffModule, hasStaffPermission } from '../lib/staff-permissions';
 import { Logo } from './logo';
 import { NotificationsBell } from './notifications-bell';
 import { MobileTabBar } from './mobile-tabs';
-import { InstallAppButton } from './install-app';
+import { InstallAppBanner, InstallAppButton } from './install-app';
 import { OfflineStatus } from './offline-status';
 import { SubscriptionNotice } from './subscription-notice';
 import { AiChat } from './ai-chat';
@@ -475,6 +475,7 @@ export function AppShell() {
         </header>
 
         {language !== 'fr' && <div className="app-language-notice" role="status" lang={language} dir={language === 'ar' ? 'rtl' : 'ltr'}>{PUBLIC_COPY[language].notice}</div>}
+        <InstallAppBanner />
         <OfflineStatus />
         <SubscriptionNotice user={user} />
         <main className="page" id="contenu-principal" tabIndex={-1} dir={language === 'ar' ? 'rtl' : 'ltr'}>
