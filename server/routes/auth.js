@@ -109,15 +109,49 @@ const LOGIN_WINDOW_MS = 5 * 60 * 1000;
 const MFA_WINDOW_MS = 10 * 60 * 1000;
 
 /**
- * Compteur partagé : si le stockage ne répond pas, on refuse plutôt que de laisser
- * passer des tentatives sans limite (les autres instances ne verraient pas les échecs).
+ * Compteur d'échecs local à cette instance. Sert de repli quand le compteur
+ * partagé (Supabase) ne répond pas : la connexion reste possible et la limite
+ * continue de s'appliquer. Il n'est jamais écrit dans l'instantané (pas de publication).
  */
-async function sharedCounter(step, fn) {
+const localFailureCounts = new Map();
+
+function localFailureRecord(key, windowMs) {
+  const current = localFailureCounts.get(key);
+  return current && Date.now() - current.since < windowMs ? current : { count: 0, since: Date.now() };
+}
+
+function localFailureAdd(key, windowMs) {
+  const current = localFailureRecord(key, windowMs);
+  const next = { count: current.count + 1, since: current.since };
+  localFailureCounts.set(key, next);
+  if (localFailureCounts.size > 10_000) {
+    const cutoff = Date.now() - 24 * 60 * 60 * 1000;
+    for (const [k, v] of localFailureCounts) if (v.since < cutoff) localFailureCounts.delete(k);
+  }
+  return next.count;
+}
+
+/** Lit le nombre d'échecs : le plus élevé du partagé et du local ; repli local si le partagé est muet. */
+async function counterRead(key, windowMs, step) {
+  const local = localFailureRecord(key, windowMs);
   try {
-    return await fn();
+    const shared = await loginFailures(key, windowMs);
+    return shared.count >= local.count ? shared : local;
   } catch (error) {
-    console.error(`[login] LOGIN-${step} : compteur partagé indisponible :`, error?.message ?? error);
-    throw new LoginStepError(503, step);
+    console.warn(`[login] LOGIN-${step} : compteur partagé indisponible, limite locale appliquée :`, error?.message ?? error);
+    return local;
+  }
+}
+
+/** Enregistre un échec (partagé + local) et renvoie le total le plus élevé. Ne bloque jamais la réponse. */
+async function counterAdd(key, windowMs, step) {
+  const local = localFailureAdd(key, windowMs);
+  try {
+    const shared = await addLoginFailure(key, windowMs);
+    return Math.max(shared, local);
+  } catch (error) {
+    console.warn(`[login] LOGIN-${step} : échec non enregistré côté partagé, limite locale appliquée :`, error?.message ?? error);
+    return local;
   }
 }
 
@@ -227,7 +261,7 @@ async function loginHandler(req, res, trace) {
   // Pas de rechargement si une écriture locale est en attente (elle serait effacée).
   if (!isDirty() && !writeBusy()) await forceReload().catch(() => null);
   trace.step = 'COMPTEUR';
-  const record = await sharedCounter('COMPTEUR', () => loginFailures(limit, LOGIN_WINDOW_MS));
+  const record = await counterRead(limit, LOGIN_WINDOW_MS, 'COMPTEUR');
   if (record.count >= 8) {
     throw new HttpError(429, 'Trop de tentatives. Réessayez dans quelques minutes.');
   }
@@ -249,7 +283,7 @@ async function loginHandler(req, res, trace) {
   if (!user || !verifyPassword(password, user.password_hash)) {
     if (!user) verifyPassword(password, UNKNOWN_USER_HASH);
     trace.step = 'ECHEC';
-    const attempts = await sharedCounter('ECHEC', () => addLoginFailure(limit, LOGIN_WINDOW_MS));
+    const attempts = await counterAdd(limit, LOGIN_WINDOW_MS, 'ECHEC');
     recordLogin(user ?? { email: key }, req, 'echec', 'identifiants');
     if (user && attempts === 8) {
       deferSuperAdminAlert({
@@ -308,6 +342,7 @@ async function loginHandler(req, res, trace) {
     }
   }
   trace.step = 'SESSION';
+  localFailureCounts.delete(limit);
   await clearLoginFailures(limit);
 
   // Miroir Supabase Auth (asynchrone) : garantit qu'un e-mail de réinitialisation
@@ -1209,7 +1244,7 @@ router.post('/mfa/verify', asyncHandler(async (req, res) => {
     throw new HttpError(403, 'La fiche scolaire ou l’accès individuel est suspendu. Contactez votre parent ou votre établissement.');
   }
   const limit = limitKey('mfa', user.id);
-  const attempt = await sharedCounter('MFA-COMPTEUR', () => loginFailures(limit, MFA_WINDOW_MS));
+  const attempt = await counterRead(limit, MFA_WINDOW_MS, 'MFA-COMPTEUR');
   if (attempt.count >= 8) throw new HttpError(429, 'Trop de tentatives de code. Réessayez dans quelques minutes.');
 
   let valid = verifyTotp(user.mfa_secret, data.code);
@@ -1219,10 +1254,11 @@ router.post('/mfa/verify', asyncHandler(async (req, res) => {
     valid = Boolean(remaining);
   }
   if (!valid) {
-    await sharedCounter('MFA-ECHEC', () => addLoginFailure(limit, MFA_WINDOW_MS));
+    await counterAdd(limit, MFA_WINDOW_MS, 'MFA-ECHEC');
     recordLogin(user, req, 'echec', 'code 2FA');
     throw new HttpError(401, 'Code invalide ou expiré. Réessayez.');
   }
+  localFailureCounts.delete(limit);
   await clearLoginFailures(limit);
   if (remaining) {
     run('UPDATE users SET mfa_recovery = ? WHERE id = ?', JSON.stringify(remaining), user.id);

@@ -55,6 +55,7 @@ const server = http.createServer(async (req, res) => {
 
   // Compteurs d'échecs et journal de connexion (tables dédiées, hors instantané).
   if (url.pathname === '/rest/v1/rpc/register_login_failure') {
+    if (process.env.MOCK_FAIL_COUNTERS === '1') return json(res, 500, { message: 'panne simulée' });
     const { p_key: key, p_window_ms: windowMs } = body;
     const current = state.counters.get(key);
     const fresh = current && now() - current.since_ms < Number(windowMs);
@@ -69,6 +70,7 @@ const server = http.createServer(async (req, res) => {
     return json(res, 200, [{ out_attempts: fresh ? current.attempts : 0, out_since_ms: fresh ? current.since_ms : now() }]);
   }
   if (url.pathname === '/rest/v1/rpc/clear_login_failures') {
+    if (process.env.MOCK_FAIL_COUNTERS === '1') return json(res, 500, { message: 'panne simulée' });
     state.counters.delete(body.p_key);
     return json(res, 200);
   }
