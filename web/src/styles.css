@@ -4756,7 +4756,9 @@ kbd {
 .payment-card-intro { line-height: 1.65; margin: 0 0 15px; }
 .payment-country-intro strong { color: var(--ink-800); }
 .payment-country-table { max-width: 100%; border: 1px solid var(--line); border-radius: 12px; }
-.payment-country-table .table { min-width: 760px; }
+.payment-country-table .table { min-width: 0; }
+.payment-country-table .table td { vertical-align: middle; }
+.payment-method-buttons { flex-wrap: wrap; }
 .payment-operators { max-width: 300px; line-height: 1.5; }
 .payment-provider-badges .badge { margin: 2px 4px 2px 0; white-space: nowrap; }
 .payment-provider-summary {
@@ -7993,3 +7995,66 @@ a.media-support-name:hover { text-decoration: underline; }
   font-size: 13px; font-weight: 600; text-align: center;
 }
 .impersonation-banner span { max-width: 900px; }
+
+/* Paiements (super administration) : réglages par pays.
+   Grand écran (≥ 1200 px) : 7 colonnes qui tiennent dans la carte.
+   Tablette et téléphone (≤ 1199 px, barre latérale comprise) : une carte par pays, libellé devant chaque réglage. */
+.payment-gateway-select { max-width: 150px; }
+.payment-country-table .table th,
+.payment-country-table .table td { padding-inline: 10px; }
+.payment-method-buttons { display: flex; gap: 6px; flex-wrap: wrap; }
+@media (max-width: 1199px) {
+  .payment-country-table,
+  .payment-gateway-table { border: 0; overflow: visible; }
+  .payment-gateway-table .table { min-width: 0; width: 100%; }
+  .payment-gateway-table .table thead { display: none; }
+  .payment-gateway-table .table tbody,
+  .payment-gateway-table .table tbody tr { display: block; }
+  .payment-gateway-table .table tbody tr {
+    display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 12px;
+    padding: 14px; margin: 0 0 10px; border: 1px solid var(--line); border-radius: 12px; background: #fff;
+  }
+  .payment-gateway-table .table td {
+    display: grid; gap: 5px; min-width: 0; padding: 0; border: 0; align-content: start;
+  }
+  .payment-gateway-table .table td::before {
+    content: attr(data-label); font-size: 11px; font-weight: 600; letter-spacing: .04em;
+    text-transform: uppercase; color: var(--ink-500);
+  }
+  .payment-gateway-table .table td:nth-child(1),
+  .payment-gateway-table .table td:nth-child(2),
+  .payment-gateway-table .table td:nth-child(3),
+  .payment-gateway-table .table td:nth-child(6) { grid-column: 1 / -1; }
+  .payment-gateway-table .table td:nth-child(1)::before { display: none; }
+  .payment-gateway-table .table td:nth-child(3)::before { display: block; }
+  .payment-gateway-table .table td:nth-child(6)::before { display: none; }
+  .payment-gateway-table .payment-cell-actions .row-actions { display: flex; flex-wrap: wrap; gap: 6px; }
+  .payment-gateway-table .payment-cell-actions .btn { flex: 1 1 auto; }
+  .payment-country-table { border: 0; overflow: visible; }
+  .payment-country-table .table { min-width: 0; width: 100%; }
+  .payment-country-table .table thead { display: none; }
+  .payment-country-table .table tbody,
+  .payment-country-table .table tbody tr { display: block; }
+  .payment-country-table .table tbody tr {
+    display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 12px;
+    padding: 14px; margin: 0 0 10px; border: 1px solid var(--line); border-radius: 12px; background: #fff;
+  }
+  .payment-country-table .table td {
+    display: grid; gap: 5px; min-width: 0; padding: 0; border: 0; align-content: start;
+  }
+  .payment-country-table .table td::before {
+    content: attr(data-label); font-size: 11px; font-weight: 600; letter-spacing: .04em;
+    text-transform: uppercase; color: var(--ink-500);
+  }
+  .payment-country-table .table td:nth-child(3),
+  .payment-country-table .table td:nth-child(4),
+  .payment-country-table .table td:nth-child(5),
+  .payment-country-table .table td:nth-child(6),
+  .payment-country-table .table td:nth-child(7) { grid-column: 1 / -1; }
+  .payment-country-table .table td:nth-child(1)::before { display: none; }
+  .payment-country-table .table td:nth-child(1) { font-size: 15px; }
+  .payment-operators { max-width: none; }
+  .payment-gateway-select { max-width: none; width: 100%; }
+  .payment-method-buttons .btn { flex: 1 1 auto; }
+  .payment-cell-toggle .btn { width: 100%; min-height: 42px; justify-self: stretch; justify-content: center; }
+}

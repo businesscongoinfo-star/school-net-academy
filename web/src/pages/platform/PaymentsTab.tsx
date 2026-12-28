@@ -183,18 +183,19 @@ export function PaymentsTab({ canWrite, canConfigure, currency = 'XAF' }: { canW
                   <th>{__snaT("Pays")}</th>
                   <th>{__snaT("Devise")}</th>
                   <th>Opérateurs Mobile Money</th>
-                  <th>Passerelle</th>
+                  <th>Prestataires</th>
+                  <th>Passerelle préférée</th>
                   <th>Moyens</th>
-                  <th style={{ width: 130 }}>Encaissement</th>
+                  <th>Encaissement</th>
                 </tr>
               </thead>
               <tbody>
                 {countries.map((row) => (
                   <tr key={row.code}>
-                    <td><span className="strong">{row.name}</span> <span className="muted-xs">{row.dial}</span></td>
-                    <td>{row.currency}</td>
-                    <td className="small muted payment-operators">{row.operators.join(' · ')}</td>
-                    <td className="small payment-provider-badges">
+                    <td data-label={__snaT("Pays")} className="payment-cell-country"><span className="strong">{row.name}</span> <span className="muted-xs">{row.dial}</span></td>
+                    <td data-label={__snaT("Devise")}>{row.currency}</td>
+                    <td data-label="Opérateurs Mobile Money" className="small muted payment-operators">{row.operators.join(' · ')}</td>
+                    <td data-label="Prestataires" className="small payment-provider-badges">
                       {row.providers.length
                         ? row.providers.map((provider) => (
                           <Badge key={provider.id} tone={provider.ready ? 'success' : 'neutral'}>
@@ -203,13 +204,13 @@ export function PaymentsTab({ canWrite, canConfigure, currency = 'XAF' }: { canW
                         ))
                         : <span className="muted-xs">aucun prestataire en ligne</span>}
                     </td>
-                    <td>
+                    <td data-label="Passerelle préférée">
                       <Select
                         aria-label={`${row.name} : passerelle préférée`}
                         value={row.gatewayId ?? ''}
                         disabled={!canConfigure || updateCountryRule.isPending}
                         onChange={(event) => updateCountryRule.mutate({ row, patch: { gatewayId: event.target.value || null } })}
-                        style={{ maxWidth: 180 }}
+                        className="payment-gateway-select"
                       >
                         <option value="">Automatique (priorité)</option>
                         {(network.data?.gateways ?? [])
@@ -221,8 +222,8 @@ export function PaymentsTab({ canWrite, canConfigure, currency = 'XAF' }: { canW
                           ))}
                       </Select>
                     </td>
-                    <td>
-                      <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                    <td data-label="Moyens">
+                      <div className="payment-method-buttons">
                         {([['mobile_money', 'Mobile Money'], ['card', 'Carte']] as const).map(([method, label]) => (
                           <Button
                             key={method}
@@ -241,7 +242,7 @@ export function PaymentsTab({ canWrite, canConfigure, currency = 'XAF' }: { canW
                         ))}
                       </div>
                     </td>
-                    <td>
+                    <td data-label="Encaissement" className="payment-cell-toggle">
                       <Button
                         size="sm"
                         variant={row.enabled ? 'secondary' : 'primary'}
