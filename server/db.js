@@ -2146,6 +2146,8 @@ export function migrate() {
   // Réservation idempotente des notifications d'absence automatique, également
   // ajoutée aux bases où la table des marqueurs existait déjà.
   ensureColumn('users', 'ministry_id', 'TEXT');
+  // Session ouverte par « Ouvrir l’espace » (accès support) : identifie l’agent qui agit.
+  ensureColumn('sessions', 'impersonated_by', 'TEXT');
   ensureColumn('users', 'ministry_unit_id', 'TEXT');
   ensureColumn('users', 'ministry_role_id', 'TEXT');
   ensureColumn('national_exam_sessions', 'availability', "TEXT NOT NULL DEFAULT 'attente'");

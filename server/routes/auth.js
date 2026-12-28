@@ -377,12 +377,12 @@ router.post('/logout', (req, res) => {
 
 router.get('/me', requireAuth, (req, res) => {
   res.setHeader('Cache-Control', 'no-store');
-  const { token, ...user } = req.user;
+  const { token, impersonatedBy, ...user } = req.user;
   void token;
   const tenant = user.tenantId ? tenantOf(user) : null;
   const access = accessStateFor(user, tenant);
   res.json({
-    user: { ...user, tenant: tenantPublic(tenant), access },
+    user: { ...user, impersonation: impersonatedBy ? { active: true } : null, tenant: tenantPublic(tenant), access },
     access,
   });
 });
@@ -782,7 +782,7 @@ router.get('/impersonate', asyncHandler(async (req, res) => {
   }
   run('UPDATE impersonation_tokens SET used_at = ? WHERE token = ?', now(), token);
   run('UPDATE users SET last_login_at = ? WHERE id = ?', now(), row.user_id);
-  const { token: session } = createSession(row.user_id);
+  const { token: session } = createSession(row.user_id, undefined, { impersonatedBy: row.created_by });
   res.setHeader('Set-Cookie', sessionCookie(session));
   await logEvent('impersonation_used', { tenantId: row.tenant_id, user: row.user_id, by: row.created_by });
   res.redirect('/app');

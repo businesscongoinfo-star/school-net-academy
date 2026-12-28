@@ -6,6 +6,8 @@ import { LANDING_TRANSLATIONS } from './landing-translations';
 
 /** Traductions statiques des pages de gestion, des dossiers et de l’annuaire. */
 export const PAGE_TRANSLATIONS: Record<string, UiTranslation> = {
+  "Accès d’assistance en cours : vous consultez l’espace de cet établissement. Les retraits, les réglages financiers et la sécurité du compte sont bloqués.": ["Support access in progress: you are viewing this school's space. Withdrawals, financial settings and account security are blocked.", "Ufikiaji wa msaada unaendelea: unaona nafasi ya shule hii. Uondoaji, mipangilio ya fedha na usalama wa akaunti vimezuiwa.", "وصول الدعم جارٍ: أنت تطّلع على مساحة هذه المدرسة. عمليات السحب والإعدادات المالية وأمان الحساب محظورة.", "Acesso de apoio em curso: está a ver o espaço desta escola. Levantamentos, definições financeiras e segurança da conta estão bloqueados."],
+  "Fermer l’accès": ["Close access", "Funga ufikiaji", "إغلاق الوصول", "Fechar acesso"],
   "School Net Academy": ["School Net Academy", "School Net Academy", "School Net Academy", "School Net Academy"],
   "Installez School Net Academy": ["Install School Net Academy", "Sakinisha School Net Academy", "ثبّت School Net Academy", "Instale a School Net Academy"],
   "Icône sur l’écran d’accueil, plein écran, démarrage plus rapide.": ["Icon on your home screen, full screen, faster start", "Ikoni kwenye skrini ya nyumbani, skrini nzima, kuanza haraka", "أيقونة على الشاشة الرئيسية وملء الشاشة وبدء أسرع", "Ícone no ecrã inicial, ecrã inteiro e arranque mais rápido"],

@@ -172,20 +172,23 @@ export function authFingerprint(value) {
   return crypto.createHmac('sha256', SECRET).update(String(value)).digest('hex');
 }
 
-export function createSession(userId, epoch = sessionEpochOf(userId)) {
+export function createSession(userId, epoch = sessionEpochOf(userId), { impersonatedBy = null } = {}) {
   const created = new Date();
   const expires = new Date(created.getTime() + SESSION_DAYS * 24 * 60 * 60 * 1000);
   if (STATELESS) {
-    const token = signToken({ uid: userId, ep: epoch, exp: expires.getTime() });
+    const token = signToken({
+      uid: userId, ep: epoch, exp: expires.getTime(), ...(impersonatedBy ? { imp: impersonatedBy } : {}),
+    });
     return { token, expiresAt: expires.toISOString() };
   }
   const token = crypto.randomBytes(32).toString('hex');
   run(
-    'INSERT INTO sessions (token, user_id, created_at, expires_at) VALUES (?, ?, ?, ?)',
+    'INSERT INTO sessions (token, user_id, created_at, expires_at, impersonated_by) VALUES (?, ?, ?, ?, ?)',
     token,
     userId,
     created.toISOString(),
     expires.toISOString(),
+    impersonatedBy,
   );
   return { token, expiresAt: expires.toISOString() };
 }
@@ -246,14 +249,14 @@ export function userFromRequest(req) {
     // Révocation globale : un jeton d'une époque antérieure n'est plus valable.
     const epoch = Number(get('SELECT session_epoch FROM users WHERE id = ?', user.id)?.session_epoch) || 0;
     if (Number(payload.ep ?? 0) < epoch) return null;
-    return toUser(user);
+    return { ...toUser(user), impersonatedBy: payload.imp ?? null };
   }
 
   const row = get(
     `SELECT u.id, u.email, u.name, u.role, u.phone, u.title, u.avatar_color, u.profile_photo,
             u.platform_role, u.tenant_id, u.home_tenant_id, u.staff_role, u.status,
             u.must_change_password, u.deleted_at, u.ministry_id, u.ministry_unit_id,
-            u.ministry_role_id, s.expires_at
+            u.ministry_role_id, s.expires_at, s.impersonated_by
        FROM sessions s JOIN users u ON u.id = s.user_id
       WHERE s.token = ?`,
     token,
@@ -264,8 +267,18 @@ export function userFromRequest(req) {
     destroySession(token);
     return null;
   }
-  return { ...toUser(row), token };
+  return { ...toUser(row), token, impersonatedBy: row.impersonated_by ?? null };
 }
+
+/**
+ * Pendant un accès support, l'agent ne peut ni retirer de l'argent, ni changer
+ * les réglages financiers, ni modifier la sécurité du compte de l'établissement.
+ * Les lectures restent ouvertes pour l'assistance.
+ */
+const SUPPORT_BLOCKED_WRITES = [
+  /^\/api\/finance\/(settings|withdrawals)(\/|$)/,
+  /^\/api\/auth\/(password|profile|mfa)(\/|$)/,
+];
 
 /**
  * Identifiant porté par un jeton signé (mode sans état), même si la ligne de
@@ -309,6 +322,13 @@ export async function requireAuth(req, res, next) {
     return res.status(403).json({
       error: "Votre accès a été suspendu par la direction de l'établissement. Contactez-la pour le réactiver.",
       code: 'COMPTE_SUSPENDU',
+    });
+  }
+  if (user.impersonatedBy && req.method !== 'GET'
+      && SUPPORT_BLOCKED_WRITES.some((pattern) => pattern.test(String(req.originalUrl).split('?')[0]))) {
+    return res.status(403).json({
+      error: "Action bloquée pendant un accès d'assistance : retraits, réglages financiers et sécurité du compte restent réservés à l'établissement.",
+      code: 'ACCES_ASSISTANCE_RESTREINT',
     });
   }
   // Un ancien jeton ne doit jamais rouvrir l'espace d'un établissement supprimé,

@@ -36,6 +36,8 @@ export interface User {
   avatarColor?: string | null;
   profilePhoto?: string | null;
   platformRole?: PlatformRole | null;
+  /** Accès d'assistance en cours (session ouverte par la super administration). */
+  impersonation?: { active: boolean } | null;
   /** Espace ministère : renseigné pour un compte ministère (périmètre lu côté serveur). */
   ministryId?: string | null;
   ministryUnitId?: string | null;
