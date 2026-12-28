@@ -3299,6 +3299,8 @@ export const PAGE_TRANSLATIONS: Record<string, UiTranslation> = {
   "Ajouter une passerelle": ["Add a gateway", "Ongeza njia ya malipo", "إضافة بوابة", "Adicionar um gateway"],
   "Une passerelle ne reçoit un paiement que si elle est activée, prête (clés), autorisée pour le pays et le moyen demandé. Monerails est intégrée ; les autres sont enregistrées pour être branchées.": ["A gateway receives a payment only if it is enabled, ready (keys), allowed for the country and the requested method. Monerails is built in; the others are recorded to be connected.", "Njia ya malipo hupokea malipo tu ikiwa imewashwa, iko tayari (funguo), inaruhusiwa kwa nchi na njia iliyoombwa. Monerails imejengwa ndani; nyingine zimesajiliwa ili kuunganishwa.", "تستقبل البوابة الدفعة فقط إذا كانت مفعلة وجاهزة (المفاتيح) ومسموحًا بها للبلد ولوسيلة الدفع المطلوبة. Monerails مدمجة؛ والبوابات الأخرى مسجلة لتُربط لاحقًا.", "Um gateway só recebe um pagamento se estiver ativado, pronto (chaves), autorizado para o país e para o meio pedido. A Monerails está integrada; as outras são registadas para serem ligadas."],
   "Passerelle": ["Gateway", "Njia ya malipo", "البوابة", "Gateway"],
+  "Prestataires": ["Providers", "Watoa huduma", "مزوّدو الخدمة", "Prestadores"],
+  "Passerelle préférée": ["Preferred gateway", "Njia ya malipo unayopendelea", "البوابة المفضلة", "Gateway preferida"],
   "Moyens": ["Methods", "Njia", "الوسائل", "Meios"],
   "Tous les pays": ["All countries", "Nchi zote", "جميع البلدان", "Todos os países"],
   "Clés : Intégrations → Paiements": ["Keys: Integrations → Payments", "Funguo: Miunganisho → Malipo", "المفاتيح: التكاملات ← المدفوعات", "Chaves: Integrações → Pagamentos"],

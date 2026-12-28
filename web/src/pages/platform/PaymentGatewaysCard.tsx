@@ -158,7 +158,7 @@ export function PaymentGatewaysCard({
         <StaticText source={'Une passerelle ne reçoit un paiement que si elle est activée, prête (clés), autorisée pour le pays et le moyen demandé. Monerails est intégrée ; les autres sont enregistrées pour être branchées.'} />
       </p>
 
-      <div className="table-wrap">
+      <div className="table-wrap payment-gateway-table">
         <table className="table">
           <thead>
             <tr>
@@ -175,23 +175,23 @@ export function PaymentGatewaysCard({
               const state = stateOf(gateway);
               return (
                 <tr key={gateway.id}>
-                  <td>
+                  <td className="payment-cell-name">
                     <div className="strong">{gateway.label}</div>
                     <div className="muted-xs">{gateway.adapterLabel}{gateway.keyHint ? ` · clé ${gateway.keyHint}` : ''}</div>
                   </td>
-                  <td className="small">
+                  <td className="small" data-label={'Pays'}>
                     {gateway.countries.length ? gateway.countries.join(' · ') : <span className="muted-xs"><StaticText source={'Tous les pays'} /></span>}
                   </td>
-                  <td className="small">
+                  <td className="small" data-label={'Moyens'}>
                     {(['mobile_money', 'card'] as GatewayMethod[]).map((method) => (
                       <span key={method} style={{ marginRight: 6, opacity: gateway.methods[method] ? 1 : 0.4 }}>
                         {gateway.methods[method] ? METHOD_LABEL[method] : <s>{METHOD_LABEL[method]}</s>}
                       </span>
                     ))}
                   </td>
-                  <td className="small">{gateway.priority}</td>
-                  <td><Badge tone={state.tone}>{state.label}</Badge></td>
-                  <td>
+                  <td className="small" data-label={'Priorité'}>{gateway.priority}</td>
+                  <td data-label={'État'}><Badge tone={state.tone}>{state.label}</Badge></td>
+                  <td data-label={'Actions'} className="payment-cell-actions">
                     <div className="row-actions">
                       <Button
                         size="sm"
