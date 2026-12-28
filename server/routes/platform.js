@@ -3324,8 +3324,7 @@ router.get('/integrations', requirePlatform('manager', 'support', 'marketing', '
   });
 }));
 
-// Le support enregistre et teste les fournisseurs e-mail et SMS ; les clés de paiement et d'IA restent réservées au propriétaire et au responsable.
-router.put('/integration/mail', requirePlatform('owner', 'manager', 'support'), asyncHandler(async (req, res) => {
+router.put('/integration/mail', requirePlatform('owner', 'manager'), asyncHandler(async (req, res) => {
   const data = parseBody(z.object({
     provider: z.enum(['relay', 'resend', 'smtp', 'brevo', 'none']),
     from: z.string().max(160).optional(),
@@ -3427,7 +3426,7 @@ router.put('/integration/mail', requirePlatform('owner', 'manager', 'support'), 
  * Indispensable pour un mot de passe d'application Gmail : on sait tout de suite
  * si le code est le bon, avant d'écrire aux familles.
  */
-router.post('/integration/mail/verify', requirePlatform('owner', 'manager', 'support'), asyncHandler(async (req, res) => {
+router.post('/integration/mail/verify', requirePlatform('owner', 'manager'), asyncHandler(async (req, res) => {
   const result = await verifyMailTransport();
   const sender = await senderDiagnostics().catch(() => null);
   await logEvent('mail_connection_checked', { provider: result.provider, ok: result.ok });
@@ -3438,7 +3437,7 @@ router.post('/integration/mail/verify', requirePlatform('owner', 'manager', 'sup
   });
 }));
 
-router.post('/integration/mail/test', requirePlatform('owner', 'manager', 'support'), asyncHandler(async (req, res) => {
+router.post('/integration/mail/test', requirePlatform('owner', 'manager'), asyncHandler(async (req, res) => {
   const data = parseBody(z.object({ to: z.string().email().max(160) }), req.body);
   const before = mailerStatus();
   const result = await sendMail({
@@ -3735,7 +3734,7 @@ router.put('/integration/messaging-service', requirePlatform('owner'), asyncHand
   });
 }));
 
-router.put('/integration/sms', requirePlatform('owner', 'manager', 'support'), asyncHandler(async (req, res) => {
+router.put('/integration/sms', requirePlatform('owner', 'manager'), asyncHandler(async (req, res) => {
   const data = parseBody(z.object({
     provider: z.enum(['webhook', 'brevo', 'esmsafrica', 'twilio', 'africastalking', 'device', 'none']).optional(),
     url: z.string().max(300).nullable().optional(),
@@ -3955,7 +3954,7 @@ router.post('/integration/whatsapp/test', requirePlatform('owner', 'manager'), a
  * Nouveau jeton d'appairage du téléphone (l'ancien cesse aussitôt de marcher).
  * Utile si le téléphone est perdu ou remplacé.
  */
-router.post('/integration/sms/device-token', requirePlatform('owner', 'manager', 'support'), asyncHandler(async (req, res) => {
+router.post('/integration/sms/device-token', requirePlatform('owner', 'manager'), asyncHandler(async (req, res) => {
   const token = crypto.randomBytes(24).toString('hex');
   setSetting('sms', { ...(getSetting('sms', {}) || {}), deviceToken: token, provider: 'device' });
   await logEvent('sms_device_token_rotated', { provider: 'device' });
@@ -4072,7 +4071,7 @@ router.post('/integration/payments/test', requirePlatform('owner', 'manager'), a
 }));
 
 /** Vérifie eSMS et la route CG par lecture seule : aucun SMS n'est envoyé. */
-router.post('/integration/sms/verify', requirePlatform('owner', 'manager', 'support'), asyncHandler(async (req, res) => {
+router.post('/integration/sms/verify', requirePlatform('owner', 'manager'), asyncHandler(async (req, res) => {
   if (smsConfig().provider !== 'esmsafrica') {
     return res.status(400).json({
       ok: false,
@@ -4090,7 +4089,7 @@ router.post('/integration/sms/verify', requirePlatform('owner', 'manager', 'supp
  * Envoi de contrôle réel pour les fournisseurs live. Pour un essai sans livraison,
  * utiliser une clé eSMS `esms_test_…`; les autres fournisseurs peuvent envoyer un vrai SMS.
  */
-router.post('/integration/sms/test', requirePlatform('owner', 'manager', 'support'), asyncHandler(async (req, res) => {
+router.post('/integration/sms/test', requirePlatform('owner', 'manager'), asyncHandler(async (req, res) => {
   const data = parseBody(z.object({
     to: z.string().min(6, 'Numéro requis.').max(30),
     body: z.string().max(320).optional(),
