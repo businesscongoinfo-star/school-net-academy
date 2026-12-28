@@ -4465,7 +4465,7 @@ kbd {
 .lp-language select:focus-visible { outline: 3px solid #008d50; outline-offset: 2px; }
 .lp-language-notice { padding: 8px 18px; background: #edf0f7; color: #142652; text-align: center; font-size: 12px; }
 .lp-nav .actions { margin-left: 0; }
-@media (max-width: 560px) { .lp-language select { max-width: 92px; font-size: 11px; } .lp-nav .actions { display: none; } }
+@media (max-width: 560px) { .lp-language select { max-width: 112px; font-size: 11px; } .lp-nav .actions { display: none; } }
 .language-selector select { min-height: 40px; padding: 7px 9px; border: 1px solid #dce8f3; border-radius: 9px; background: white; color: #082b62; font: inherit; font-size: 12px; font-weight: 700; }
 .language-selector select:focus-visible { outline: 3px solid #008d50; outline-offset: 2px; }
 .auth-language { display: flex; justify-content: flex-end; margin-bottom: 12px; }
@@ -6521,7 +6521,7 @@ kbd {
   .topbar-user { border: 0; background: transparent; box-shadow: none; }
   .lp-nav { padding-inline: 12px; }
   .lp-nav .brand-text span { display: none; }
-  .lp-nav .lp-language select { max-width: 82px; padding-inline: 5px; }
+  .lp-nav .lp-language select { max-width: 112px; padding-inline: 5px; }
 }
 
 @media screen and (prefers-reduced-motion: reduce) {
@@ -7951,7 +7951,7 @@ a.media-support-name:hover { text-decoration: underline; }
 @media (max-width: 400px) {
   .lp-nav { gap: 8px; padding-inline: 12px; }
   .lp-nav .brand-text.brand-text-full strong { white-space: normal; font-size: 12px; line-height: 1.1; max-width: 104px; }
-  .lp-nav .lp-language select { max-width: 84px; }
+  .lp-nav .lp-language select { max-width: 112px; }
 }
 
 /* Barre d'onglets du bas : colonnes qui rétrécissent (320 px), bouton QR qui passe à la ligne. */
@@ -7965,4 +7965,21 @@ a.media-support-name:hover { text-decoration: underline; }
 /* Petits téléphones : un bouton long passe sur plusieurs lignes et grandit avec son texte. */
 @media (max-width: 400px) {
   .btn { height: auto; min-height: 42px; white-space: normal; text-align: center; line-height: 1.2; padding-block: 9px; }
+}
+
+/* ----- Téléphone : logo de la plateforme dans la barre du haut ; pas d'invitation qui masque le contenu -- */
+.topbar-logo { display: none; }
+@media (max-width: 820px) {
+  .topbar-logo {
+    display: inline-flex; align-items: center; flex: none; margin-right: 2px;
+  }
+  .topbar-logo .brand-mark {
+    width: 34px; height: 34px; border-radius: 10px; display: inline-flex; align-items: center; justify-content: center;
+    background: linear-gradient(140deg, #3161d0, #1d4390); color: #fff; box-shadow: 0 4px 12px rgba(29, 67, 144, 0.25);
+  }
+  .topbar-logo .brand-custom-compact { width: 34px; height: 34px; object-fit: contain; border-radius: 10px; }
+}
+/* Réserve en bas de page quand l'invitation est affichée, pour que le dernier texte reste lisible. */
+@media (max-width: 820px) {
+  body:has(.install-invite) { padding-bottom: 76px; }
 }
