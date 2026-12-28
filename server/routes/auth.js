@@ -1,7 +1,10 @@
 import crypto from 'node:crypto';
 import { Router } from 'express';
 import { z } from 'zod';
-import { all, db, get, run, now, uid, markDirty } from '../db.js';
+import { db, get, run, runLocalOnly, now, uid, markDirty, isDirty } from '../db.js';
+import {
+  addLoginFailure, clearLoginFailures, loginFailures, readLoginJournal, writeLoginJournal,
+} from '../loginStore.js';
 import {
   verifyPassword, hashPassword, digestPasswordResetToken, createSession, destroySession, sessionCookie, clearCookie, requireAuth, parseCookies,
   createMfaTicket, readMfaTicket, revokeAllSessions, sessionEpochOf, mfaLoginCookie, clearMfaLoginCookie,
@@ -22,7 +25,7 @@ import {
 } from '../supabase.js';
 import { sendMail, resetEmail, passwordChangedEmail, renderEmail } from '../mailer.js';
 import { supportContact } from '../content.js';
-import { persistenceMode, persistNow, pullLatest } from '../persist.js';
+import { persistenceMode, persistNow, pullLatest, forceReload, withLockedWrite, writeBusy } from '../persist.js';
 import { staffModulesOf, staffPermissionsOf, staffRoleLabel } from '../roles.js';
 import { studentPortalEnabled } from '../flags.js';
 import { studentIdentity } from '../studentPortal.js';
@@ -102,31 +105,32 @@ function isParentManagedStudent(userId) {
 function limitKey(kind, value) {
   return crypto.createHash('sha256').update(`${kind}:${value}`).digest('hex');
 }
-function getAttempts(key, windowMs) {
-  const current = get('SELECT count, since FROM auth_attempt_limits WHERE key = ?', key);
-  return current && Date.now() - Number(current.since) < windowMs ? current : { count: 0, since: Date.now() };
-}
-function failedAttempt(key, previous) {
-  run(`INSERT INTO auth_attempt_limits (key, count, since) VALUES (?, ?, ?)
-       ON CONFLICT(key) DO UPDATE SET count = excluded.count, since = excluded.since`,
-    key, Number(previous.count) + 1, previous.since);
-  // Nettoyage opportuniste des fenêtres expirées, sans croissance indéfinie.
-  run('DELETE FROM auth_attempt_limits WHERE since < ?', Date.now() - 24 * 60 * 60 * 1000);
-}
-function clearAttempts(key) { run('DELETE FROM auth_attempt_limits WHERE key = ?', key); }
+const LOGIN_WINDOW_MS = 5 * 60 * 1000;
+const MFA_WINDOW_MS = 10 * 60 * 1000;
 
-/** Journal de connexion (succès, échec, étape 2FA) : affiché dans les paramètres. */
-function recordLogin(user, req, status, method = 'mot de passe') {
+/**
+ * Compteur partagé : si le stockage ne répond pas, on refuse plutôt que de laisser
+ * passer des tentatives sans limite (les autres instances ne verraient pas les échecs).
+ */
+async function sharedCounter(step, fn) {
   try {
-    run(
-      `INSERT INTO login_events (id, user_id, email, method, ip, user_agent, status, created_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-      uid('lg'), user?.id ?? null, user?.email ?? null, method,
-      String(req.headers['x-forwarded-for'] ?? req.ip ?? '').split(',')[0].trim().slice(0, 60) || null,
-      String(req.headers['user-agent'] ?? '').slice(0, 180) || null,
-      status, now(),
-    );
-  } catch { /* journal non bloquant */ }
+    return await fn();
+  } catch (error) {
+    console.error(`[login] LOGIN-${step} : compteur partagé indisponible :`, error?.message ?? error);
+    throw new LoginStepError(503, step);
+  }
+}
+
+/** Journal de connexion (succès, échec, étape 2FA) : non bloquant, hors instantané. */
+function recordLogin(user, req, status, method = 'mot de passe') {
+  void writeLoginJournal({
+    user,
+    email: user?.email,
+    ip: String(req.headers['x-forwarded-for'] ?? req.ip ?? '').split(',')[0].trim().slice(0, 60),
+    userAgent: String(req.headers['user-agent'] ?? '').slice(0, 180),
+    status,
+    method,
+  });
 }
 
 /** Gabarit d'alerte de sécurité (2FA activée/désactivée). */
@@ -145,7 +149,7 @@ async function securityAlert(user, { title, body }) {
 
 async function completeLogin(user, req, res, { method = 'mot de passe', recoveryLeft } = {}) {
   res.setHeader('Cache-Control', 'no-store');
-  run('UPDATE users SET last_login_at = ? WHERE id = ?', now(), user.id);
+  runLocalOnly('UPDATE users SET last_login_at = ? WHERE id = ?', now(), user.id);
   recordLogin(user, req, 'succes', method);
   if (supabaseAuthEnabled && !isParentManagedStudent(user.id)) {
     logEvent('login', { email: user.email, platform: process.env.VERCEL ? 'vercel' : 'node' });
@@ -188,15 +192,47 @@ function startMfaLogin(user, req, res, source = 'mot de passe') {
   });
 }
 
-router.post('/login', asyncHandler(async (req, res) => {
+/**
+ * Écriture critique d'une connexion (échec comptabilisé, usage d'un code) : publiée
+ * sous verrou avant la réponse. Si le verrou partagé ou la publication manquent, on
+ * refuse la connexion plutôt que de confirmer une action non enregistrée.
+ */
+async function lockedLoginWrite(fn) {
+  try {
+    return await withLockedWrite(fn);
+  } catch (error) {
+    if (error?.code === 'VERROU_INDISPONIBLE' || error?.code === 'PUBLICATION_NON_CONFIRMEE') {
+      console.error('[login] LOGIN-CODE : verrou ou publication non confirmé :', error?.message ?? error);
+      throw new LoginStepError(503, 'CODE');
+    }
+    throw error;
+  }
+}
+
+/** Erreur de connexion dont l'étape est connue : le message affiche son code (LOGIN-ÉTAPE). */
+class LoginStepError extends Error {
+  constructor(status, step) {
+    super(`LOGIN-${step}`);
+    this.status = status;
+    this.step = step;
+  }
+}
+
+async function loginHandler(req, res, trace) {
   const { email, password } = parseBody(loginSchema, req.body);
+  trace.step = 'DONNEES';
   const key = email.toLowerCase().trim();
   const limit = limitKey('login', key);
-  const record = getAttempts(limit, 5 * 60 * 1000);
-  if (record.count >= 8 && Date.now() - record.since < 5 * 60 * 1000) {
+  // Version distante lue sans verrou : un compte créé ailleurs est pris en compte.
+  // Pas de rechargement si une écriture locale est en attente (elle serait effacée).
+  if (!isDirty() && !writeBusy()) await forceReload().catch(() => null);
+  trace.step = 'COMPTEUR';
+  const record = await sharedCounter('COMPTEUR', () => loginFailures(limit, LOGIN_WINDOW_MS));
+  if (record.count >= 8) {
     throw new HttpError(429, 'Trop de tentatives. Réessayez dans quelques minutes.');
   }
 
+  trace.step = 'COMPTE';
   let user = userForLogin(key);
   // Compte créé sur une autre instance serverless (inscription ou création par
   // la plateforme) : on recharge l'instantané distant et on réessaie, plutôt que
@@ -209,11 +245,13 @@ router.post('/login', asyncHandler(async (req, res) => {
   }
   // Même réponse pour une adresse inconnue ou un mot de passe erroné : ne pas
   // permettre l'énumération des comptes. Toujours effectuer un calcul scrypt.
+  trace.step = 'MDP';
   if (!user || !verifyPassword(password, user.password_hash)) {
     if (!user) verifyPassword(password, UNKNOWN_USER_HASH);
+    trace.step = 'ECHEC';
+    const attempts = await sharedCounter('ECHEC', () => addLoginFailure(limit, LOGIN_WINDOW_MS));
     recordLogin(user ?? { email: key }, req, 'echec', 'identifiants');
-    failedAttempt(limit, record);
-    if (user && Number(record.count) < 8 && Number(record.count) + 1 >= 8) {
+    if (user && attempts === 8) {
       deferSuperAdminAlert({
         eventKey: `login-lockout:${user.id}:${Date.now()}`,
         title: 'Verrouillage temporaire après échecs de connexion',
@@ -224,6 +262,7 @@ router.post('/login', asyncHandler(async (req, res) => {
     }
     throw new HttpError(401, 'Adresse e-mail ou mot de passe incorrect.');
   }
+  trace.step = 'STATUT';
   if (String(user.status ?? 'actif') !== 'actif') {
     const status = String(user.status ?? 'actif');
     const code = status === 'a_confirmer' ? 'EMAIL_NON_CONFIRME'
@@ -243,6 +282,7 @@ router.post('/login', asyncHandler(async (req, res) => {
   }
   // Code d'accès donné par le parent : valable 48 h, consommé à la première
   // connexion réussie (l'enfant doit alors choisir son mot de passe).
+  trace.step = 'CODE';
   if (user.role === 'student' && Number(user.must_change_password) === 1) {
     const codeState = studentCodeState(user.id);
     if (codeState?.expiresAt) {
@@ -254,11 +294,21 @@ router.post('/login', asyncHandler(async (req, res) => {
         recordLogin(user, req, 'echec', 'code d’accès déjà utilisé');
         throw new HttpError(401, 'Ce code d’accès a déjà servi. Demandez un nouveau code à votre parent.');
       }
-      run('UPDATE student_accounts SET access_code_used_at = ? WHERE user_id = ?', now(), user.id);
-      markDirty();
+      // Usage unique : vérifié et consommé sous verrou, pour qu'un même code ne serve pas deux fois.
+      const consumed = await lockedLoginWrite(() => {
+        const fresh = studentCodeState(user.id);
+        if (fresh?.usedAt) return false;
+        run('UPDATE student_accounts SET access_code_used_at = ? WHERE user_id = ?', now(), user.id);
+        markDirty();
+        return true;
+      });
+      if (!consumed) {
+        throw new HttpError(401, 'Ce code d’accès a déjà servi. Demandez un nouveau code à votre parent.');
+      }
     }
   }
-  clearAttempts(limit);
+  trace.step = 'SESSION';
+  await clearLoginFailures(limit);
 
   // Miroir Supabase Auth (asynchrone) : garantit qu'un e-mail de réinitialisation
   // pourra être envoyé à ce compte, même s'il a été créé avant l'intégration.
@@ -276,6 +326,27 @@ router.post('/login', asyncHandler(async (req, res) => {
     return;
   }
   await completeLogin(user, req, res, { method: 'mot de passe' });
+}
+
+router.post('/login', asyncHandler(async (req, res) => {
+  const trace = { step: 'ENTREE' };
+  try {
+    await loginHandler(req, res, trace);
+  } catch (error) {
+    if (error instanceof HttpError) throw error;
+    // Erreur sans étape connue : on renvoie tout de même l'étape où elle a eu lieu.
+    const step = error instanceof LoginStepError ? error.step : trace.step;
+    const status = error instanceof LoginStepError ? error.status : 500;
+    const code = `LOGIN-${step}`;
+    console.error(`[login] ${code} :`, error);
+    if (!res.headersSent) {
+      res.setHeader('Cache-Control', 'no-store');
+      res.status(status).json({
+        error: `Connexion impossible pour le moment (code ${code}). Réessayez dans un instant ; si le problème persiste, communiquez ce code.`,
+        diagnostic: code,
+      });
+    }
+  }
 }));
 
 router.get('/email-code/pending', asyncHandler(async (req, res) => {
@@ -781,7 +852,7 @@ router.get('/impersonate', asyncHandler(async (req, res) => {
     return;
   }
   run('UPDATE impersonation_tokens SET used_at = ? WHERE token = ?', now(), token);
-  run('UPDATE users SET last_login_at = ? WHERE id = ?', now(), row.user_id);
+  runLocalOnly('UPDATE users SET last_login_at = ? WHERE id = ?', now(), row.user_id);
   const { token: session } = createSession(row.user_id, undefined, { impersonatedBy: row.created_by });
   res.setHeader('Set-Cookie', sessionCookie(session));
   await logEvent('impersonation_used', { tenantId: row.tenant_id, user: row.user_id, by: row.created_by });
@@ -943,7 +1014,7 @@ router.get('/oauth/:provider/callback', asyncHandler(async (req, res) => {
       res.redirect(`${baseUrl(req)}/connexion?verification=totp`);
       return;
     }
-    run('UPDATE users SET last_login_at = ? WHERE id = ?', now(), user.id);
+    runLocalOnly('UPDATE users SET last_login_at = ? WHERE id = ?', now(), user.id);
     recordLogin(user, req, 'succes', 'Google');
     const session = createSession(user.id);
     res.setHeader('Set-Cookie', [sessionCookie(session.token), clearEmailLoginCookie(), clearMfaLoginCookie(), clearOAuthCookie]);
@@ -1138,7 +1209,7 @@ router.post('/mfa/verify', asyncHandler(async (req, res) => {
     throw new HttpError(403, 'La fiche scolaire ou l’accès individuel est suspendu. Contactez votre parent ou votre établissement.');
   }
   const limit = limitKey('mfa', user.id);
-  const attempt = getAttempts(limit, 10 * 60 * 1000);
+  const attempt = await sharedCounter('MFA-COMPTEUR', () => loginFailures(limit, MFA_WINDOW_MS));
   if (attempt.count >= 8) throw new HttpError(429, 'Trop de tentatives de code. Réessayez dans quelques minutes.');
 
   let valid = verifyTotp(user.mfa_secret, data.code);
@@ -1148,11 +1219,11 @@ router.post('/mfa/verify', asyncHandler(async (req, res) => {
     valid = Boolean(remaining);
   }
   if (!valid) {
-    failedAttempt(limit, attempt);
+    await sharedCounter('MFA-ECHEC', () => addLoginFailure(limit, MFA_WINDOW_MS));
     recordLogin(user, req, 'echec', 'code 2FA');
     throw new HttpError(401, 'Code invalide ou expiré. Réessayez.');
   }
-  clearAttempts(limit);
+  await clearLoginFailures(limit);
   if (remaining) {
     run('UPDATE users SET mfa_recovery = ? WHERE id = ?', JSON.stringify(remaining), user.id);
   }
@@ -1178,11 +1249,7 @@ router.post('/sessions/revoke-all', requireAuth, asyncHandler(async (req, res) =
 
 /** Historique des connexions (10 dernières). */
 router.get('/logins', requireAuth, asyncHandler(async (req, res) => {
-  const rows = all(
-    `SELECT status, method, ip, user_agent AS userAgent, created_at AS createdAt
-       FROM login_events WHERE user_id = ? ORDER BY created_at DESC LIMIT 10`,
-    req.user.id,
-  );
+  const rows = await readLoginJournal(req.user.id);
   res.json({ items: rows, epoch: sessionEpochOf(req.user.id) });
 }));
 

@@ -94,6 +94,7 @@ import {
   deferSuperAdminAlert, deferUserSuspensionAlert, deferSchoolStatusAlert, deferConfirmedFeePayment,
 } from '../superadmin-alerts.js';
 import { ticketReference } from '../support-reference.js';
+import { forgetLoginJournal } from '../loginStore.js';
 
 const router = Router();
 
@@ -1297,6 +1298,7 @@ router.delete('/tenants/:id', requirePlatform('owner'), asyncHandler(async (req,
   let deletion;
   let target;
   const archiveId = data.archiveId;
+  let journalUserIds = [];
 
   db.exec('BEGIN IMMEDIATE');
   try {
@@ -1325,6 +1327,7 @@ router.delete('/tenants/:id', requirePlatform('owner'), asyncHandler(async (req,
     }
     try { counts = JSON.parse(storedArchive.row_counts_json || '{}'); } catch { counts = {}; }
 
+    journalUserIds = all('SELECT id FROM users WHERE tenant_id = ?', target.id).map((row) => row.id);
     deletion = deleteTenantOperationalData(target.id);
     const removed = run('DELETE FROM tenants WHERE id = ?', target.id);
     if (Number(removed.changes ?? 0) !== 1) throw new Error('Suppression de la fiche école non confirmée.');
@@ -1365,6 +1368,10 @@ router.delete('/tenants/:id', requirePlatform('owner'), asyncHandler(async (req,
     finalized.checksum, deletedAt, archiveId, target.id);
     if (Number(updatedArchive.changes ?? 0) !== 1) throw new Error('Finalisation de l’archive non confirmée.');
     db.exec('COMMIT');
+    // Journal de connexion partagé purgé après validation locale (jamais dans la transaction).
+    if (!(await forgetLoginJournal(journalUserIds))) {
+      console.error(`[plateforme] journal de connexion non effacé pour l’établissement ${target.id} : à reprendre`);
+    }
   } catch (error) {
     try { db.exec('ROLLBACK'); } catch { /* rien à annuler */ }
     throw error;
@@ -2711,6 +2718,9 @@ router.delete('/staff/:id', requirePlatform('manager'), asyncHandler(async (req,
   const member = get('SELECT * FROM users WHERE id = ? AND platform_role IS NOT NULL', req.params.id);
   if (!member) throw notFound('Membre introuvable.');
   if (member.platform_role === 'owner') throw badRequest('Le propriétaire ne peut pas être supprimé.');
+  if (!(await forgetLoginJournal([req.params.id]))) {
+    throw new HttpError(503, 'La suppression n’a pas pu être confirmée. Aucune modification n’a été faite; réessayez.');
+  }
   run('DELETE FROM users WHERE id = ?', req.params.id);
   res.json({ ok: true });
 }));

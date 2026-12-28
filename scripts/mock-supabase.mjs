@@ -10,6 +10,8 @@ import http from 'node:http';
 const state = {
   rows: new Map(), // id -> { version, payload, updated_at }
   locks: new Map(), // id -> { holder, expiresAt (ms) }
+  counters: new Map(), // clé -> { attempts, since_ms }
+  journal: [], // lignes de login_journal
 };
 const main = () => state.rows.get('main') ?? null;
 
@@ -50,6 +52,46 @@ const server = http.createServer(async (req, res) => {
 
   // Journal / tables annexes : on accepte sans rien stocker.
   if (url.pathname === '/rest/v1/access_events') return json(res, 201);
+
+  // Compteurs d'échecs et journal de connexion (tables dédiées, hors instantané).
+  if (url.pathname === '/rest/v1/rpc/register_login_failure') {
+    const { p_key: key, p_window_ms: windowMs } = body;
+    const current = state.counters.get(key);
+    const fresh = current && now() - current.since_ms < Number(windowMs);
+    const next = fresh ? { attempts: current.attempts + 1, since_ms: current.since_ms } : { attempts: 1, since_ms: now() };
+    state.counters.set(key, next);
+    return json(res, 200, [{ out_attempts: next.attempts, out_since_ms: next.since_ms }]);
+  }
+  if (url.pathname === '/rest/v1/rpc/peek_login_failures') {
+    if (process.env.MOCK_FAIL_COUNTERS === '1') return json(res, 500, { message: 'panne simulée' });
+    const current = state.counters.get(body.p_key);
+    const fresh = current && now() - current.since_ms < Number(body.p_window_ms);
+    return json(res, 200, [{ out_attempts: fresh ? current.attempts : 0, out_since_ms: fresh ? current.since_ms : now() }]);
+  }
+  if (url.pathname === '/rest/v1/rpc/clear_login_failures') {
+    state.counters.delete(body.p_key);
+    return json(res, 200);
+  }
+  if (url.pathname === '/rest/v1/login_attempt_counters') {
+    if (process.env.MOCK_FAIL_COUNTERS === '1') return json(res, 500, { message: 'panne simulée' });
+    const key = (url.searchParams.get('key') ?? '').replace(/^eq\./, '');
+    if (req.method === 'DELETE') { state.counters.delete(key); return json(res, 204); }
+    const row = state.counters.get(key);
+    return json(res, 200, row ? [row] : []);
+  }
+  if (url.pathname === '/rest/v1/login_journal') {
+    if (req.method === 'POST') { state.journal.push(body); return json(res, 201); }
+    const userFilter = url.searchParams.get('user_id') ?? '';
+    const match = (row) => {
+      if (userFilter.startsWith('eq.')) return row.user_id === userFilter.slice(3);
+      if (userFilter.startsWith('in.(')) return userFilter.slice(4, -1).split(',').includes(row.user_id);
+      return true;
+    };
+    if (req.method === 'DELETE') { state.journal = state.journal.filter((row) => !match(row)); return json(res, 204); }
+    if (req.method === 'PATCH') { state.journal.filter(match).forEach((row) => { row.email = body.email ?? null; }); return json(res, 204); }
+    const rows = state.journal.filter(match).sort((a, b) => String(b.created_at).localeCompare(String(a.created_at)));
+    return json(res, 200, rows.slice(0, Number(url.searchParams.get('limit') ?? rows.length)));
+  }
 
   if (url.pathname === '/rest/v1/app_state') {
     if (req.method === 'GET') {
