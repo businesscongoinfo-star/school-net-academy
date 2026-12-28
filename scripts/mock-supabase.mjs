@@ -62,6 +62,16 @@ const server = http.createServer(async (req, res) => {
     state.counters.set(key, next);
     return json(res, 200, [{ out_attempts: next.attempts, out_since_ms: next.since_ms }]);
   }
+  if (url.pathname === '/rest/v1/rpc/peek_login_failures') {
+    if (process.env.MOCK_FAIL_COUNTERS === '1') return json(res, 500, { message: 'panne simulée' });
+    const current = state.counters.get(body.p_key);
+    const fresh = current && now() - current.since_ms < Number(body.p_window_ms);
+    return json(res, 200, [{ out_attempts: fresh ? current.attempts : 0, out_since_ms: fresh ? current.since_ms : now() }]);
+  }
+  if (url.pathname === '/rest/v1/rpc/clear_login_failures') {
+    state.counters.delete(body.p_key);
+    return json(res, 200);
+  }
   if (url.pathname === '/rest/v1/login_attempt_counters') {
     if (process.env.MOCK_FAIL_COUNTERS === '1') return json(res, 500, { message: 'panne simulée' });
     const key = (url.searchParams.get('key') ?? '').replace(/^eq\./, '');

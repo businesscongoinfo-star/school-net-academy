@@ -14,10 +14,15 @@ const LOGIN_JOURNAL_LIMIT = 10;
 /** Nombre d'échecs de la fenêtre courante (0 si la fenêtre est expirée). */
 export async function loginFailures(key, windowMs) {
   if (supabaseConfigured) {
-    const rows = await rest(`/login_attempt_counters?key=eq.${encodeURIComponent(key)}&select=attempts,since_ms`, { timeout: 5_000 });
-    const row = Array.isArray(rows) ? rows[0] : null;
-    if (!row || Date.now() - Number(row.since_ms) >= windowMs) return { count: 0, since: Date.now() };
-    return { count: Number(row.attempts), since: Number(row.since_ms) };
+    // Lecture par fonction RPC (et non par GET sur la table) : même chemin que l'écriture.
+    const rows = await rest('/rpc/peek_login_failures', {
+      method: 'POST',
+      body: { p_key: key, p_window_ms: windowMs },
+      timeout: 5_000,
+    });
+    const row = Array.isArray(rows) ? rows[0] : rows;
+    const count = Number(row?.out_attempts ?? 0);
+    return { count, since: Number(row?.out_since_ms ?? Date.now()) };
   }
   const current = get('SELECT count, since FROM auth_attempt_limits WHERE key = ?', key);
   return current && Date.now() - Number(current.since) < windowMs
@@ -52,7 +57,7 @@ export async function addLoginFailure(key, windowMs) {
 /** Efface les échecs d'une clé (connexion réussie). Non bloquant : une fenêtre restante expire seule. */
 export async function clearLoginFailures(key) {
   if (supabaseConfigured) {
-    await rest(`/login_attempt_counters?key=eq.${encodeURIComponent(key)}`, { method: 'DELETE', timeout: 5_000 }).catch((error) => {
+    await rest('/rpc/clear_login_failures', { method: 'POST', body: { p_key: key }, timeout: 5_000 }).catch((error) => {
       console.warn('[login] remise à zéro des échecs non confirmée :', error?.message ?? error);
     });
     return;
