@@ -30,6 +30,7 @@
     "check:service-addons": "node scripts/check-service-addons.mjs",
     "check:institution-metadata": "node scripts/check-institution-metadata.mjs",
     "check:query-indexes": "node scripts/check-query-indexes.mjs",
+    "check:legal-translations": "node scripts/check-legal-translations.mjs",
     "check:payment-integrity": "node scripts/check-payment-integrity.mjs",
     "check:resource-shop": "node scripts/check-resource-shop.mjs",
     "check:platform-content": "node scripts/check-platform-content.mjs && node scripts/check-twilio-whatsapp.mjs",

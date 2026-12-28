@@ -3296,6 +3296,7 @@ export const PAGE_TRANSLATIONS: Record<string, UiTranslation> = {
   "Première échéance": ["First due date", "Tarehe ya kwanza ya mwisho", "تاريخ الاستحقاق الأول", "Primeira data de vencimento"],
   "Prestataire": ["Provider", "Mtoa huduma", "مقدم الخدمة", "Fornecedor"],
   "Prestataire en ligne": ["Online provider", "Mtoa huduma wa mtandaoni", "مقدم الخدمة عبر الإنترنت", "Fornecedor online"],
+  "le support": ["support", "msaada", "الدعم", "o suporte"],
   "Principal :": ["Principal:", "Kiasi kikuu:", "المبلغ الأساسي:", "Principal:"],
   "Priorités académiques, financières et de présence": [
     "Academic, financial and attendance priorities",

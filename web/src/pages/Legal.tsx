@@ -7,6 +7,8 @@ import { Button, Field, Input } from '../components/ui';
 import { StaticText } from '../components/static-text';
 import { mergeContent, useSiteContent } from '../lib/content';
 import type { SiteContent } from '../lib/content';
+import { useLanguage } from '../lib/language';
+import { legalTranslation } from '../lib/legal-translations';
 
 
 /** Page publique de désabonnement (lien présent dans chaque campagne). */
@@ -89,13 +91,14 @@ function LegalLayout({
   legal: Pick<SiteContent['legal'], 'updatedAt' | 'contactEmail' | 'contactTitle' | 'contactText'>;
   children: ReactNode;
 }) {
+  const language = useLanguage();
   return (
     <div className="legal-page">
       <header className="legal-header"><Link to="/" className="row gap-8"><Logo /></Link><Link to="/" className="legal-back"><ArrowLeft size={15} /> Retour à l’accueil</Link></header>
       <main className="legal-main">
-        <div className="legal-intro"><span className="legal-label">INFORMATIONS LÉGALES</span><h1>{title}</h1><p>Dernière mise à jour : {legal.updatedAt}</p></div>
+        <div className="legal-intro"><span className="legal-label">INFORMATIONS LÉGALES</span><h1>{legalTranslation(language, title)}</h1><p>Dernière mise à jour : {legalTranslation(language, legal.updatedAt)}</p></div>
         <article className="legal-content">{children}</article>
-        <aside className="legal-contact"><strong>{legal.contactTitle}</strong><p>{legal.contactText}</p><a href={`mailto:${legal.contactEmail}`}>{legal.contactEmail}</a></aside>
+        <aside className="legal-contact"><strong>{legalTranslation(language, legal.contactTitle)}</strong><p>{legalTranslation(language, legal.contactText)}</p><a href={`mailto:${legal.contactEmail}`}>{legal.contactEmail}</a></aside>
         <nav className="legal-nav" aria-label="Autres informations légales"><Link to="/conditions">{<StaticText source={"Conditions d’utilisation"} />}</Link><Link to="/confidentialite">Politique de confidentialité</Link></nav>
       </main>
     </div>
@@ -103,13 +106,15 @@ function LegalLayout({
 }
 
 function LegalText({ text, contactEmail }: { text: string; contactEmail: string }) {
-  const parts = text.split('{contactEmail}');
-  return <>{parts.map((part, index) => <Fragment key={index}>{part}{index < parts.length - 1 && (contactEmail ? <a href={`mailto:${contactEmail}`}>{contactEmail}</a> : 'le support')}</Fragment>)}</>;
+  const language = useLanguage();
+  const parts = legalTranslation(language, text).split('{contactEmail}');
+  return <>{parts.map((part, index) => <Fragment key={index}>{part}{index < parts.length - 1 && (contactEmail ? <a href={`mailto:${contactEmail}`}>{contactEmail}</a> : <StaticText source="le support" />)}</Fragment>)}</>;
 }
 
 function LegalSections({ document, contactEmail }: {
   document: SiteContent['legal']['terms']; contactEmail: string;
 }) {
+  const language = useLanguage();
   return (
     <>
       <p><LegalText text={document.intro} contactEmail={contactEmail} /></p>
@@ -117,13 +122,13 @@ function LegalSections({ document, contactEmail }: {
         <h2 className="legal-toc-heading"><StaticText source="Sommaire" /></h2>
         <ol>
           {document.sections.map((section, index) => (
-            <li key={`toc-${index}`}><a href={`#legal-section-${index + 1}`}>{section.heading}</a></li>
+            <li key={`toc-${index}`}><a href={`#legal-section-${index + 1}`}>{legalTranslation(language, section.heading)}</a></li>
           ))}
         </ol>
       </nav>
       {document.sections.map((section, index) => (
         <section key={`${section.heading}-${index}`}>
-          <h2 id={`legal-section-${index + 1}`} tabIndex={-1}>{section.heading}</h2>
+          <h2 id={`legal-section-${index + 1}`} tabIndex={-1}>{legalTranslation(language, section.heading)}</h2>
           <p><LegalText text={section.body} contactEmail={contactEmail} /></p>
         </section>
       ))}
