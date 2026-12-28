@@ -6,17 +6,19 @@ import {
 } from 'lucide-react';
 import { ApiError, get, post, put } from '../../lib/api';
 import {
-  Badge, Button, Card, EmptyState, Field, Input, SectionHead, StatCard, TableSkeleton,
+  Badge, Button, Card, EmptyState, Field, Input, Select, SectionHead, StatCard, TableSkeleton,
 } from '../../components/ui';
 import { useToast } from '../../components/toast';
 import { formatNumber } from '../../lib/format';
 import { StaticText } from '../../components/static-text';
+import { PaymentGatewaysCard, type Gateway, type GatewayAdapter } from './PaymentGatewaysCard';
 
 
 type CountryRow = {
   code: string; name: string; currency: string; dial: string; operators: string[];
   enabled: boolean; note: string | null; ready: boolean;
-  providers: { id: string; label: string; ready: boolean }[];
+  gatewayId: string | null; methods: { mobile_money: boolean; card: boolean };
+  providers: { id: string; label: string; ready: boolean; implemented?: boolean }[];
 };
 
 type Provider = { id: string; label: string; hasKey: boolean; keyHint: string | null; hasWebhookSecret: boolean; ready: boolean };
@@ -31,6 +33,8 @@ type Withdrawal = {
 type Network = {
   countries: CountryRow[];
   providers: Provider[];
+  gateways: Gateway[];
+  adapters: GatewayAdapter[];
   withdrawal: { minMinor: number };
 };
 
@@ -59,6 +63,17 @@ export function PaymentsTab({ canWrite, canConfigure, currency = 'XAF' }: { canW
     mutationFn: (row: CountryRow) => put(`/platform/payment-network/country`, { code: row.code, enabled: !row.enabled }),
     onSuccess: (_data, row) => {
       success(`${row.name} : paiement en ligne ${row.enabled ? 'fermé' : 'ouvert'}.`);
+      queryClient.invalidateQueries({ queryKey: ['platform', 'payment-network'] });
+    },
+    onError: (err) => toastError(err instanceof ApiError ? err.message : 'Modification impossible.'),
+  });
+
+  /** Passerelle préférée ou moyens autorisés d'un pays (les autres réglages sont conservés). */
+  const updateCountryRule = useMutation({
+    mutationFn: ({ row, patch }: { row: CountryRow; patch: { gatewayId?: string | null; methods?: { mobile_money: boolean; card: boolean } } }) =>
+      put(`/platform/payment-network/country`, { code: row.code, ...patch }),
+    onSuccess: () => {
+      success('Règle du pays enregistrée.');
       queryClient.invalidateQueries({ queryKey: ['platform', 'payment-network'] });
     },
     onError: (err) => toastError(err instanceof ApiError ? err.message : 'Modification impossible.'),
@@ -168,7 +183,8 @@ export function PaymentsTab({ canWrite, canConfigure, currency = 'XAF' }: { canW
                   <th>{__snaT("Pays")}</th>
                   <th>{__snaT("Devise")}</th>
                   <th>Opérateurs Mobile Money</th>
-                  <th>Prestataire en ligne</th>
+                  <th>Passerelle</th>
+                  <th>Moyens</th>
                   <th style={{ width: 130 }}>Encaissement</th>
                 </tr>
               </thead>
@@ -186,6 +202,44 @@ export function PaymentsTab({ canWrite, canConfigure, currency = 'XAF' }: { canW
                           </Badge>
                         ))
                         : <span className="muted-xs">aucun prestataire en ligne</span>}
+                    </td>
+                    <td>
+                      <Select
+                        aria-label={`${row.name} : passerelle préférée`}
+                        value={row.gatewayId ?? ''}
+                        disabled={!canConfigure || updateCountryRule.isPending}
+                        onChange={(event) => updateCountryRule.mutate({ row, patch: { gatewayId: event.target.value || null } })}
+                        style={{ maxWidth: 180 }}
+                      >
+                        <option value="">Automatique (priorité)</option>
+                        {(network.data?.gateways ?? [])
+                          .filter((gateway) => gateway.enabled && (gateway.countries.length === 0 || gateway.countries.includes(row.code)))
+                          .map((gateway) => (
+                            <option key={gateway.id} value={gateway.id} disabled={!gateway.implemented}>
+                              {gateway.label}{gateway.implemented ? '' : ' (à brancher)'}
+                            </option>
+                          ))}
+                      </Select>
+                    </td>
+                    <td>
+                      <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                        {([['mobile_money', 'Mobile Money'], ['card', 'Carte']] as const).map(([method, label]) => (
+                          <Button
+                            key={method}
+                            size="sm"
+                            variant={row.methods[method] ? 'secondary' : 'ghost'}
+                            aria-pressed={row.methods[method]}
+                            aria-label={`${row.name} : ${label} ${row.methods[method] ? 'autorisé' : 'refusé'}`}
+                            disabled={!canConfigure || updateCountryRule.isPending}
+                            onClick={() => updateCountryRule.mutate({
+                              row,
+                              patch: { methods: { mobile_money: method === 'mobile_money' ? !row.methods.mobile_money : row.methods.mobile_money, card: method === 'card' ? !row.methods.card : row.methods.card } },
+                            })}
+                          >
+                            {row.methods[method] ? label : <s>{label}</s>}
+                          </Button>
+                        ))}
+                      </div>
                     </td>
                     <td>
                       <Button
@@ -208,12 +262,18 @@ export function PaymentsTab({ canWrite, canConfigure, currency = 'XAF' }: { canW
         )}
       </Card>
 
+      <PaymentGatewaysCard
+        gateways={network.data?.gateways ?? []}
+        adapters={network.data?.adapters ?? []}
+        canConfigure={canConfigure}
+      />
+
       <div className="grid grid-2 payments-detail-grid" style={{ alignItems: 'start' }}>
         <Card className="payment-online-card">
           <SectionHead title="Paiement en ligne" action={<Wallet size={16} />} />
           <p className="muted-xs payment-card-intro">
-            Monerails est l’unique prestataire de paiement en ligne pour les familles et les abonnements.
-            La clé API et le secret du webhook signé doivent tous deux être configurés avant d’accepter un paiement.
+            Monerails est la passerelle intégrée. Les passerelles ajoutées ci-dessus reçoivent un paiement selon leurs pays et leurs moyens.
+            La clé API et le secret du webhook signé doivent être configurés avant d’accepter un paiement.
             Les paiements manuels de chaque école restent disponibles.
           </p>
           {network.isLoading ? (

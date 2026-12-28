@@ -3665,17 +3665,32 @@ async function main() {
     return 'Congo fermé puis rouvert';
   });
 
-  await check('Paiements & retraits', 'Monerails est le seul prestataire en ligne', async () => {
+  await check('Paiements & retraits', 'Seule Monerails est branchée ; les anciens prestataires restent refusés', async () => {
     const list = await superClient.ok('GET', '/api/platform/payment-network');
-    expect(list.adapters.length === 1 && list.adapters[0].id === 'monerails', 'catalogue différent de Monerails seul');
-    expect(list.providers.length === 1 && list.providers[0].adapter === 'monerails', 'prestataire de secours encore exposé');
+    const implemented = list.adapters.filter((adapter) => adapter.implemented).map((adapter) => adapter.id);
+    expect(implemented.length === 1 && implemented[0] === 'monerails', `adaptateurs branchés différents de Monerails seul : ${implemented.join(', ')}`);
+    expect(list.gateways.some((gateway) => gateway.id === 'monerails' && gateway.builtin), 'Monerails absente du registre des passerelles');
     for (const adapter of ['saspay', 'mtn', 'airtel', 'orange', 'stripe', 'paypal']) {
       const refused = await superClient.post('/api/platform/payment-network/providers', {
         label: adapter, adapter, apiKey: 'fake-test-key',
       });
       expect(refused.status === 404, `${adapter} peut encore être configuré (${refused.status})`);
     }
-    return 'Monerails seul · ajout de tous les anciens prestataires indisponible';
+    return 'Monerails branchée · anciens prestataires indisponibles';
+  });
+
+  await check('Paiements & retraits', 'Passerelle ajoutée sans adaptateur : aucun paiement routé', async () => {
+    const created = await superClient.ok('POST', '/api/platform/payment-network/gateways', {
+      label: 'Passerelle test audit', adapter: 'a_brancher', priority: 0, countries: 'CG', apiKey: 'cle-audit-1234',
+    }, 201);
+    expect(created.gateway.implemented === false && created.gateway.ready === false, 'passerelle non branchée marquée prête');
+    expect(!('apiKey' in created.gateway), 'clé API renvoyée en clair');
+    const wallet = await admin.ok('GET', '/api/finance/wallet');
+    // Base de test sans clés Monerails : la cible est refusée. Dans tous les cas, la passerelle non branchée n’est jamais choisie.
+    expect(wallet.target?.gateway !== created.gateway.id, 'passerelle non branchée choisie pour un paiement');
+    expect(wallet.target?.ok !== true || wallet.target?.gateway === 'monerails', `paiement routé ailleurs que vers Monerails : ${wallet.target?.gateway}`);
+    await superClient.ok('DELETE', `/api/platform/payment-network/gateways/${created.gateway.id}`);
+    return 'passerelle non branchée ignorée · clé non renvoyée';
   });
 
   await check('Paiements & retraits', 'L’école fixe ses frais d’inscription', async () => {
