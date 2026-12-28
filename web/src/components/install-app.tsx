@@ -151,17 +151,26 @@ export function InstallAppCard() {
   );
 }
 
-const DISMISS_KEY = 'sna.install.dismissed';
+/* Clé horodatée : les anciens refus (« sna.install.dismissed ») ne masquent plus le bandeau. */
+const DISMISS_KEY = 'sna.install.bannerDismissedAt';
+const REMIND_AFTER_MS = 14 * 24 * 60 * 60 * 1000;
+
+function bannerDismissedRecently(): boolean {
+  try {
+    const at = Number(window.localStorage.getItem(DISMISS_KEY));
+    return Number.isFinite(at) && at > 0 && Date.now() - at < REMIND_AFTER_MS;
+  } catch {
+    return false;
+  }
+}
 
 /**
- * Bandeau discret proposé une seule fois sur mobile : la plupart des
- * utilisateurs ignorent que la plateforme peut s'installer.
+ * Bandeau de proposition d'installation, sous l'en-tête de l'application. Il reste
+ * visible tant que l'application n'est pas installée ; refermé, il revient après 14 jours.
  */
 export function InstallAppBanner() {
   const state = useInstall();
-  const [dismissed, setDismissed] = useState(() => {
-    try { return window.localStorage.getItem(DISMISS_KEY) === '1'; } catch { return false; }
-  });
+  const [dismissed, setDismissed] = useState(bannerDismissedRecently);
   const [open, setOpen] = useState(false);
 
   if (state.installed || dismissed) return null;
@@ -169,7 +178,7 @@ export function InstallAppBanner() {
 
   const close = () => {
     setDismissed(true);
-    try { window.localStorage.setItem(DISMISS_KEY, '1'); } catch { /* stockage indisponible */ }
+    try { window.localStorage.setItem(DISMISS_KEY, String(Date.now())); } catch { /* stockage indisponible */ }
   };
 
   return (
