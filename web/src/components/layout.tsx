@@ -396,6 +396,7 @@ export function AppShell() {
           <button className="icon-btn mobile-toggle" onClick={() => setSidebarOpen(true)} aria-label="Ouvrir le menu" data-sna-i18n-aria-label={"Ouvrir le menu"}>
             <Menu size={19} />
           </button>
+          <span className="topbar-logo"><Logo compact /></span>
           <div className="page-crumb">
             <span className="hide-sm">{<StaticText source={"School Net Academy"} />}</span>
             <span className="hide-sm">/</span>
