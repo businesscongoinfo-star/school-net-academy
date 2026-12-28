@@ -164,6 +164,10 @@ async function reloadRemote(expectedVersion) {
     } catch (error) {
       lastError = `migration après rechargement : ${error?.message ?? error}`;
     }
+    // La migration et ses rattachements sont idempotents : chaque instance les rejoue au
+    // démarrage et au rechargement. Ne pas les republier ici : sinon chaque connexion après
+    // une publication d'une autre instance renvoyait tout l'instantané (boucle de publications).
+    clearDirty();
     return { reloaded: true, version };
   } catch (error) {
     lastError = `rechargement impossible : ${error.message}`;

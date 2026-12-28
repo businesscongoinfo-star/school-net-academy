@@ -63,6 +63,7 @@ const server = http.createServer(async (req, res) => {
     return json(res, 200, [{ out_attempts: next.attempts, out_since_ms: next.since_ms }]);
   }
   if (url.pathname === '/rest/v1/login_attempt_counters') {
+    if (process.env.MOCK_FAIL_COUNTERS === '1') return json(res, 500, { message: 'panne simulée' });
     const key = (url.searchParams.get('key') ?? '').replace(/^eq\./, '');
     if (req.method === 'DELETE') { state.counters.delete(key); return json(res, 204); }
     const row = state.counters.get(key);

@@ -112,12 +112,12 @@ const MFA_WINDOW_MS = 10 * 60 * 1000;
  * Compteur partagé : si le stockage ne répond pas, on refuse plutôt que de laisser
  * passer des tentatives sans limite (les autres instances ne verraient pas les échecs).
  */
-async function sharedCounter(fn) {
+async function sharedCounter(step, fn) {
   try {
     return await fn();
   } catch (error) {
-    console.error('[login] compteur partagé indisponible :', error?.message ?? error);
-    throw new HttpError(503, 'Connexion temporairement indisponible. Réessayez dans un instant.');
+    console.error(`[login] LOGIN-${step} : compteur partagé indisponible :`, error?.message ?? error);
+    throw new LoginStepError(503, step);
   }
 }
 
@@ -202,24 +202,37 @@ async function lockedLoginWrite(fn) {
     return await withLockedWrite(fn);
   } catch (error) {
     if (error?.code === 'VERROU_INDISPONIBLE' || error?.code === 'PUBLICATION_NON_CONFIRMEE') {
-      throw new HttpError(503, 'Connexion temporairement indisponible. Réessayez dans un instant.');
+      console.error('[login] LOGIN-CODE : verrou ou publication non confirmé :', error?.message ?? error);
+      throw new LoginStepError(503, 'CODE');
     }
     throw error;
   }
 }
 
-router.post('/login', asyncHandler(async (req, res) => {
+/** Erreur de connexion dont l'étape est connue : le message affiche son code (LOGIN-ÉTAPE). */
+class LoginStepError extends Error {
+  constructor(status, step) {
+    super(`LOGIN-${step}`);
+    this.status = status;
+    this.step = step;
+  }
+}
+
+async function loginHandler(req, res, trace) {
   const { email, password } = parseBody(loginSchema, req.body);
+  trace.step = 'DONNEES';
   const key = email.toLowerCase().trim();
   const limit = limitKey('login', key);
   // Version distante lue sans verrou : un compte créé ailleurs est pris en compte.
   // Pas de rechargement si une écriture locale est en attente (elle serait effacée).
   if (!isDirty() && !writeBusy()) await forceReload().catch(() => null);
-  const record = await sharedCounter(() => loginFailures(limit, LOGIN_WINDOW_MS));
+  trace.step = 'COMPTEUR';
+  const record = await sharedCounter('COMPTEUR', () => loginFailures(limit, LOGIN_WINDOW_MS));
   if (record.count >= 8) {
     throw new HttpError(429, 'Trop de tentatives. Réessayez dans quelques minutes.');
   }
 
+  trace.step = 'COMPTE';
   let user = userForLogin(key);
   // Compte créé sur une autre instance serverless (inscription ou création par
   // la plateforme) : on recharge l'instantané distant et on réessaie, plutôt que
@@ -232,9 +245,11 @@ router.post('/login', asyncHandler(async (req, res) => {
   }
   // Même réponse pour une adresse inconnue ou un mot de passe erroné : ne pas
   // permettre l'énumération des comptes. Toujours effectuer un calcul scrypt.
+  trace.step = 'MDP';
   if (!user || !verifyPassword(password, user.password_hash)) {
     if (!user) verifyPassword(password, UNKNOWN_USER_HASH);
-    const attempts = await sharedCounter(() => addLoginFailure(limit, LOGIN_WINDOW_MS));
+    trace.step = 'ECHEC';
+    const attempts = await sharedCounter('ECHEC', () => addLoginFailure(limit, LOGIN_WINDOW_MS));
     recordLogin(user ?? { email: key }, req, 'echec', 'identifiants');
     if (user && attempts === 8) {
       deferSuperAdminAlert({
@@ -247,6 +262,7 @@ router.post('/login', asyncHandler(async (req, res) => {
     }
     throw new HttpError(401, 'Adresse e-mail ou mot de passe incorrect.');
   }
+  trace.step = 'STATUT';
   if (String(user.status ?? 'actif') !== 'actif') {
     const status = String(user.status ?? 'actif');
     const code = status === 'a_confirmer' ? 'EMAIL_NON_CONFIRME'
@@ -266,6 +282,7 @@ router.post('/login', asyncHandler(async (req, res) => {
   }
   // Code d'accès donné par le parent : valable 48 h, consommé à la première
   // connexion réussie (l'enfant doit alors choisir son mot de passe).
+  trace.step = 'CODE';
   if (user.role === 'student' && Number(user.must_change_password) === 1) {
     const codeState = studentCodeState(user.id);
     if (codeState?.expiresAt) {
@@ -290,6 +307,7 @@ router.post('/login', asyncHandler(async (req, res) => {
       }
     }
   }
+  trace.step = 'SESSION';
   await clearLoginFailures(limit);
 
   // Miroir Supabase Auth (asynchrone) : garantit qu'un e-mail de réinitialisation
@@ -308,6 +326,27 @@ router.post('/login', asyncHandler(async (req, res) => {
     return;
   }
   await completeLogin(user, req, res, { method: 'mot de passe' });
+}
+
+router.post('/login', asyncHandler(async (req, res) => {
+  const trace = { step: 'ENTREE' };
+  try {
+    await loginHandler(req, res, trace);
+  } catch (error) {
+    if (error instanceof HttpError) throw error;
+    // Erreur sans étape connue : on renvoie tout de même l'étape où elle a eu lieu.
+    const step = error instanceof LoginStepError ? error.step : trace.step;
+    const status = error instanceof LoginStepError ? error.status : 500;
+    const code = `LOGIN-${step}`;
+    console.error(`[login] ${code} :`, error);
+    if (!res.headersSent) {
+      res.setHeader('Cache-Control', 'no-store');
+      res.status(status).json({
+        error: `Connexion impossible pour le moment (code ${code}). Réessayez dans un instant ; si le problème persiste, communiquez ce code.`,
+        diagnostic: code,
+      });
+    }
+  }
 }));
 
 router.get('/email-code/pending', asyncHandler(async (req, res) => {
@@ -1170,7 +1209,7 @@ router.post('/mfa/verify', asyncHandler(async (req, res) => {
     throw new HttpError(403, 'La fiche scolaire ou l’accès individuel est suspendu. Contactez votre parent ou votre établissement.');
   }
   const limit = limitKey('mfa', user.id);
-  const attempt = await sharedCounter(() => loginFailures(limit, MFA_WINDOW_MS));
+  const attempt = await sharedCounter('MFA-COMPTEUR', () => loginFailures(limit, MFA_WINDOW_MS));
   if (attempt.count >= 8) throw new HttpError(429, 'Trop de tentatives de code. Réessayez dans quelques minutes.');
 
   let valid = verifyTotp(user.mfa_secret, data.code);
@@ -1180,7 +1219,7 @@ router.post('/mfa/verify', asyncHandler(async (req, res) => {
     valid = Boolean(remaining);
   }
   if (!valid) {
-    await sharedCounter(() => addLoginFailure(limit, MFA_WINDOW_MS));
+    await sharedCounter('MFA-ECHEC', () => addLoginFailure(limit, MFA_WINDOW_MS));
     recordLogin(user, req, 'echec', 'code 2FA');
     throw new HttpError(401, 'Code invalide ou expiré. Réessayez.');
   }
