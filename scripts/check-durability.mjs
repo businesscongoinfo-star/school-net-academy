@@ -233,6 +233,25 @@ async function main() {
   if (failed && blocked.status === 429) ok('limite de connexion partagée entre instances');
   else ko('limite de connexion partagée entre instances', `dernier statut ${blocked.status}`);
 
+  // Les échecs et les connexions réussies ne doivent pas republier l'instantané :
+  // compteurs et journal vivent dans leurs tables dédiées (migration 20261101120000).
+  await new Promise((resolve) => setTimeout(resolve, 2_500));
+  const versionBeforeLogins = (await (await fetch(`http://127.0.0.1:${MOCK_PORT}/__dump`)).json()).version;
+  for (let i = 0; i < 3; i++) await api(3621, '/api/auth/login', { method: 'POST', body: { email: `autre+${i}-${Date.now()}@example.test`, password: 'incorrect' } });
+  await api(3621, '/api/auth/login', { method: 'POST', body: { email, password: 'mauvais-mot-de-passe' } });
+  const successLogin = await api(3621, '/api/auth/login', { method: 'POST', body: { email, password } });
+  await new Promise((resolve) => setTimeout(resolve, 2_500));
+  const versionAfterLogins = (await (await fetch(`http://127.0.0.1:${MOCK_PORT}/__dump`)).json()).version;
+  if (versionAfterLogins === versionBeforeLogins) ok('échecs et connexion réussie sans publication de l’instantané');
+  else ko('échecs et connexion réussie sans publication de l’instantané', `version ${versionBeforeLogins} → ${versionAfterLogins}`);
+  if (successLogin.status === 200) {
+    const journal = await api(3621, '/api/auth/logins', { cookie: sessionCookie(successLogin.cookies) });
+    const items = journal.data?.items ?? [];
+    if (journal.status === 200 && items.some((item) => item.status === 'succes') && items.some((item) => item.status === 'echec')) {
+      ok('journal de connexion relu depuis le stockage partagé', `${items.length} entrée(s)`);
+    } else ko('journal de connexion relu depuis le stockage partagé', `HTTP ${journal.status} ${JSON.stringify(items).slice(0, 160)}`);
+  } else ko('connexion réussie après échecs', `HTTP ${successLogin.status}`);
+
   await remoteSummary('après inscription');
 
   // --- Vie réelle de l'établissement : on saisit des données comme le ferait

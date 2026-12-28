@@ -3,6 +3,7 @@ import { publicAppUrl } from '../env.js';
 import crypto from 'node:crypto';
 import { z } from 'zod';
 import { all, db, get, now, run, uid } from '../db.js';
+import { anonymizeLoginJournal } from '../loginStore.js';
 import { asyncHandler, badRequest, conflict, forbidden, notFound, parseBody, schoolIdOf } from '../helpers.js';
 import { hashPassword, revokeAllSessions } from '../auth.js';
 import { issueAccessLink, deliverAccessLink } from '../access-links.js';
@@ -549,7 +550,6 @@ router.delete('/:id', asyncHandler(async (req, res) => {
     run('DELETE FROM impersonation_tokens WHERE user_id = ?', member.id);
     run('DELETE FROM google_identities WHERE user_id = ?', member.id);
     run('DELETE FROM notifications WHERE user_id = ?', member.id);
-    run('UPDATE login_events SET email = NULL WHERE user_id = ?', member.id);
     revokeAllSessions(member.id);
 
     recordAudit({
@@ -567,6 +567,11 @@ router.delete('/:id', asyncHandler(async (req, res) => {
   } catch (error) {
     if (transactionStarted) db.exec('ROLLBACK');
     throw error;
+  }
+
+  // Journal de connexion partagé : anonymisé après validation locale (jamais dans la transaction).
+  if (removedMember && !(await anonymizeLoginJournal([removedMember.id]))) {
+    console.error(`[equipe] e-mail du journal de connexion non effacé pour ${removedMember.id} : à reprendre`);
   }
 
   if (removedMember) deferUserSuspensionAlert({

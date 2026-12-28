@@ -1,7 +1,10 @@
 import crypto from 'node:crypto';
 import { Router } from 'express';
 import { z } from 'zod';
-import { all, db, get, run, now, uid, markDirty, isDirty } from '../db.js';
+import { db, get, run, runLocalOnly, now, uid, markDirty, isDirty } from '../db.js';
+import {
+  addLoginFailure, clearLoginFailures, loginFailures, readLoginJournal, writeLoginJournal,
+} from '../loginStore.js';
 import {
   verifyPassword, hashPassword, digestPasswordResetToken, createSession, destroySession, sessionCookie, clearCookie, requireAuth, parseCookies,
   createMfaTicket, readMfaTicket, revokeAllSessions, sessionEpochOf, mfaLoginCookie, clearMfaLoginCookie,
@@ -102,31 +105,32 @@ function isParentManagedStudent(userId) {
 function limitKey(kind, value) {
   return crypto.createHash('sha256').update(`${kind}:${value}`).digest('hex');
 }
-function getAttempts(key, windowMs) {
-  const current = get('SELECT count, since FROM auth_attempt_limits WHERE key = ?', key);
-  return current && Date.now() - Number(current.since) < windowMs ? current : { count: 0, since: Date.now() };
-}
-function failedAttempt(key, previous) {
-  run(`INSERT INTO auth_attempt_limits (key, count, since) VALUES (?, ?, ?)
-       ON CONFLICT(key) DO UPDATE SET count = excluded.count, since = excluded.since`,
-    key, Number(previous.count) + 1, previous.since);
-  // Nettoyage opportuniste des fenêtres expirées, sans croissance indéfinie.
-  run('DELETE FROM auth_attempt_limits WHERE since < ?', Date.now() - 24 * 60 * 60 * 1000);
-}
-function clearAttempts(key) { run('DELETE FROM auth_attempt_limits WHERE key = ?', key); }
+const LOGIN_WINDOW_MS = 5 * 60 * 1000;
+const MFA_WINDOW_MS = 10 * 60 * 1000;
 
-/** Journal de connexion (succès, échec, étape 2FA) : affiché dans les paramètres. */
-function recordLogin(user, req, status, method = 'mot de passe') {
+/**
+ * Compteur partagé : si le stockage ne répond pas, on refuse plutôt que de laisser
+ * passer des tentatives sans limite (les autres instances ne verraient pas les échecs).
+ */
+async function sharedCounter(fn) {
   try {
-    run(
-      `INSERT INTO login_events (id, user_id, email, method, ip, user_agent, status, created_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-      uid('lg'), user?.id ?? null, user?.email ?? null, method,
-      String(req.headers['x-forwarded-for'] ?? req.ip ?? '').split(',')[0].trim().slice(0, 60) || null,
-      String(req.headers['user-agent'] ?? '').slice(0, 180) || null,
-      status, now(),
-    );
-  } catch { /* journal non bloquant */ }
+    return await fn();
+  } catch (error) {
+    console.error('[login] compteur partagé indisponible :', error?.message ?? error);
+    throw new HttpError(503, 'Connexion temporairement indisponible. Réessayez dans un instant.');
+  }
+}
+
+/** Journal de connexion (succès, échec, étape 2FA) : non bloquant, hors instantané. */
+function recordLogin(user, req, status, method = 'mot de passe') {
+  void writeLoginJournal({
+    user,
+    email: user?.email,
+    ip: String(req.headers['x-forwarded-for'] ?? req.ip ?? '').split(',')[0].trim().slice(0, 60),
+    userAgent: String(req.headers['user-agent'] ?? '').slice(0, 180),
+    status,
+    method,
+  });
 }
 
 /** Gabarit d'alerte de sécurité (2FA activée/désactivée). */
@@ -145,7 +149,7 @@ async function securityAlert(user, { title, body }) {
 
 async function completeLogin(user, req, res, { method = 'mot de passe', recoveryLeft } = {}) {
   res.setHeader('Cache-Control', 'no-store');
-  run('UPDATE users SET last_login_at = ? WHERE id = ?', now(), user.id);
+  runLocalOnly('UPDATE users SET last_login_at = ? WHERE id = ?', now(), user.id);
   recordLogin(user, req, 'succes', method);
   if (supabaseAuthEnabled && !isParentManagedStudent(user.id)) {
     logEvent('login', { email: user.email, platform: process.env.VERCEL ? 'vercel' : 'node' });
@@ -211,8 +215,8 @@ router.post('/login', asyncHandler(async (req, res) => {
   // Version distante lue sans verrou : un compte créé ailleurs est pris en compte.
   // Pas de rechargement si une écriture locale est en attente (elle serait effacée).
   if (!isDirty() && !writeBusy()) await forceReload().catch(() => null);
-  const record = getAttempts(limit, 5 * 60 * 1000);
-  if (record.count >= 8 && Date.now() - record.since < 5 * 60 * 1000) {
+  const record = await sharedCounter(() => loginFailures(limit, LOGIN_WINDOW_MS));
+  if (record.count >= 8) {
     throw new HttpError(429, 'Trop de tentatives. Réessayez dans quelques minutes.');
   }
 
@@ -230,13 +234,8 @@ router.post('/login', asyncHandler(async (req, res) => {
   // permettre l'énumération des comptes. Toujours effectuer un calcul scrypt.
   if (!user || !verifyPassword(password, user.password_hash)) {
     if (!user) verifyPassword(password, UNKNOWN_USER_HASH);
-    // Compteur partagé : incrémenté sous verrou, à partir de l'état rechargé.
-    const attempts = await lockedLoginWrite(() => {
-      recordLogin(user ?? { email: key }, req, 'echec', 'identifiants');
-      const fresh = getAttempts(limit, 5 * 60 * 1000);
-      failedAttempt(limit, fresh);
-      return Number(fresh.count) + 1;
-    });
+    const attempts = await sharedCounter(() => addLoginFailure(limit, LOGIN_WINDOW_MS));
+    recordLogin(user ?? { email: key }, req, 'echec', 'identifiants');
     if (user && attempts === 8) {
       deferSuperAdminAlert({
         eventKey: `login-lockout:${user.id}:${Date.now()}`,
@@ -257,12 +256,12 @@ router.post('/login', asyncHandler(async (req, res) => {
       : status === 'en_attente'
         ? 'Votre demande de rattachement est en attente de validation par la direction.'
         : "Votre accès a été suspendu par la direction de l'établissement. Contactez-la pour le réactiver.";
-    await lockedLoginWrite(() => recordLogin(user, req, 'echec', code.toLowerCase()));
+    recordLogin(user, req, 'echec', code.toLowerCase());
     throw new HttpError(403, message, { code });
   }
   if (user.role === 'student' && isParentManagedStudent(user.id)
       && (!studentPortalEnabled() || !studentIdentity(db, user.id))) {
-    await lockedLoginWrite(() => recordLogin(user, req, 'echec', 'fiche scolaire ou lien inactif'));
+    recordLogin(user, req, 'echec', 'fiche scolaire ou lien inactif');
     throw new HttpError(403, 'La fiche scolaire ou l’accès individuel est suspendu. Contactez votre parent ou votre établissement.');
   }
   // Code d'accès donné par le parent : valable 48 h, consommé à la première
@@ -271,11 +270,11 @@ router.post('/login', asyncHandler(async (req, res) => {
     const codeState = studentCodeState(user.id);
     if (codeState?.expiresAt) {
       if (Date.parse(codeState.expiresAt) <= Date.now()) {
-        await lockedLoginWrite(() => recordLogin(user, req, 'echec', 'code d’accès expiré'));
+        recordLogin(user, req, 'echec', 'code d’accès expiré');
         throw new HttpError(401, 'Ce code d’accès a expiré. Demandez un nouveau code à votre parent.');
       }
       if (codeState.usedAt) {
-        await lockedLoginWrite(() => recordLogin(user, req, 'echec', 'code d’accès déjà utilisé'));
+        recordLogin(user, req, 'echec', 'code d’accès déjà utilisé');
         throw new HttpError(401, 'Ce code d’accès a déjà servi. Demandez un nouveau code à votre parent.');
       }
       // Usage unique : vérifié et consommé sous verrou, pour qu'un même code ne serve pas deux fois.
@@ -291,7 +290,7 @@ router.post('/login', asyncHandler(async (req, res) => {
       }
     }
   }
-  clearAttempts(limit);
+  await clearLoginFailures(limit);
 
   // Miroir Supabase Auth (asynchrone) : garantit qu'un e-mail de réinitialisation
   // pourra être envoyé à ce compte, même s'il a été créé avant l'intégration.
@@ -814,7 +813,7 @@ router.get('/impersonate', asyncHandler(async (req, res) => {
     return;
   }
   run('UPDATE impersonation_tokens SET used_at = ? WHERE token = ?', now(), token);
-  run('UPDATE users SET last_login_at = ? WHERE id = ?', now(), row.user_id);
+  runLocalOnly('UPDATE users SET last_login_at = ? WHERE id = ?', now(), row.user_id);
   const { token: session } = createSession(row.user_id, undefined, { impersonatedBy: row.created_by });
   res.setHeader('Set-Cookie', sessionCookie(session));
   await logEvent('impersonation_used', { tenantId: row.tenant_id, user: row.user_id, by: row.created_by });
@@ -976,7 +975,7 @@ router.get('/oauth/:provider/callback', asyncHandler(async (req, res) => {
       res.redirect(`${baseUrl(req)}/connexion?verification=totp`);
       return;
     }
-    run('UPDATE users SET last_login_at = ? WHERE id = ?', now(), user.id);
+    runLocalOnly('UPDATE users SET last_login_at = ? WHERE id = ?', now(), user.id);
     recordLogin(user, req, 'succes', 'Google');
     const session = createSession(user.id);
     res.setHeader('Set-Cookie', [sessionCookie(session.token), clearEmailLoginCookie(), clearMfaLoginCookie(), clearOAuthCookie]);
@@ -1171,7 +1170,7 @@ router.post('/mfa/verify', asyncHandler(async (req, res) => {
     throw new HttpError(403, 'La fiche scolaire ou l’accès individuel est suspendu. Contactez votre parent ou votre établissement.');
   }
   const limit = limitKey('mfa', user.id);
-  const attempt = getAttempts(limit, 10 * 60 * 1000);
+  const attempt = await sharedCounter(() => loginFailures(limit, MFA_WINDOW_MS));
   if (attempt.count >= 8) throw new HttpError(429, 'Trop de tentatives de code. Réessayez dans quelques minutes.');
 
   let valid = verifyTotp(user.mfa_secret, data.code);
@@ -1181,11 +1180,11 @@ router.post('/mfa/verify', asyncHandler(async (req, res) => {
     valid = Boolean(remaining);
   }
   if (!valid) {
-    failedAttempt(limit, attempt);
+    await sharedCounter(() => addLoginFailure(limit, MFA_WINDOW_MS));
     recordLogin(user, req, 'echec', 'code 2FA');
     throw new HttpError(401, 'Code invalide ou expiré. Réessayez.');
   }
-  clearAttempts(limit);
+  await clearLoginFailures(limit);
   if (remaining) {
     run('UPDATE users SET mfa_recovery = ? WHERE id = ?', JSON.stringify(remaining), user.id);
   }
@@ -1211,11 +1210,7 @@ router.post('/sessions/revoke-all', requireAuth, asyncHandler(async (req, res) =
 
 /** Historique des connexions (10 dernières). */
 router.get('/logins', requireAuth, asyncHandler(async (req, res) => {
-  const rows = all(
-    `SELECT status, method, ip, user_agent AS userAgent, created_at AS createdAt
-       FROM login_events WHERE user_id = ? ORDER BY created_at DESC LIMIT 10`,
-    req.user.id,
-  );
+  const rows = await readLoginJournal(req.user.id);
   res.json({ items: rows, epoch: sessionEpochOf(req.user.id) });
 }));
 

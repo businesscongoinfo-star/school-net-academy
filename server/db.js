@@ -412,6 +412,12 @@ export const run = (sql, ...params) => {
   return result;
 };
 
+/**
+ * Écriture locale sans publication : réservée aux données qui changent à chaque
+ * connexion et qui ne doivent pas déclencher une publication de l'instantané.
+ */
+export const runLocalOnly = (sql, ...params) => openDatabase().prepare(sql).run(...params);
+
 export const now = () => new Date().toISOString();
 
 export function uid(prefix = '') {
