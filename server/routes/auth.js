@@ -1,7 +1,7 @@
 import crypto from 'node:crypto';
 import { Router } from 'express';
 import { z } from 'zod';
-import { all, db, get, run, now, uid, markDirty } from '../db.js';
+import { all, db, get, run, now, uid, markDirty, isDirty } from '../db.js';
 import {
   verifyPassword, hashPassword, digestPasswordResetToken, createSession, destroySession, sessionCookie, clearCookie, requireAuth, parseCookies,
   createMfaTicket, readMfaTicket, revokeAllSessions, sessionEpochOf, mfaLoginCookie, clearMfaLoginCookie,
@@ -22,7 +22,7 @@ import {
 } from '../supabase.js';
 import { sendMail, resetEmail, passwordChangedEmail, renderEmail } from '../mailer.js';
 import { supportContact } from '../content.js';
-import { persistenceMode, persistNow, pullLatest } from '../persist.js';
+import { persistenceMode, persistNow, pullLatest, forceReload, withLockedWrite, writeBusy } from '../persist.js';
 import { staffModulesOf, staffPermissionsOf, staffRoleLabel } from '../roles.js';
 import { studentPortalEnabled } from '../flags.js';
 import { studentIdentity } from '../studentPortal.js';
@@ -188,10 +188,29 @@ function startMfaLogin(user, req, res, source = 'mot de passe') {
   });
 }
 
+/**
+ * Écriture critique d'une connexion (échec comptabilisé, usage d'un code) : publiée
+ * sous verrou avant la réponse. Si le verrou partagé ou la publication manquent, on
+ * refuse la connexion plutôt que de confirmer une action non enregistrée.
+ */
+async function lockedLoginWrite(fn) {
+  try {
+    return await withLockedWrite(fn);
+  } catch (error) {
+    if (error?.code === 'VERROU_INDISPONIBLE' || error?.code === 'PUBLICATION_NON_CONFIRMEE') {
+      throw new HttpError(503, 'Connexion temporairement indisponible. Réessayez dans un instant.');
+    }
+    throw error;
+  }
+}
+
 router.post('/login', asyncHandler(async (req, res) => {
   const { email, password } = parseBody(loginSchema, req.body);
   const key = email.toLowerCase().trim();
   const limit = limitKey('login', key);
+  // Version distante lue sans verrou : un compte créé ailleurs est pris en compte.
+  // Pas de rechargement si une écriture locale est en attente (elle serait effacée).
+  if (!isDirty() && !writeBusy()) await forceReload().catch(() => null);
   const record = getAttempts(limit, 5 * 60 * 1000);
   if (record.count >= 8 && Date.now() - record.since < 5 * 60 * 1000) {
     throw new HttpError(429, 'Trop de tentatives. Réessayez dans quelques minutes.');
@@ -211,9 +230,14 @@ router.post('/login', asyncHandler(async (req, res) => {
   // permettre l'énumération des comptes. Toujours effectuer un calcul scrypt.
   if (!user || !verifyPassword(password, user.password_hash)) {
     if (!user) verifyPassword(password, UNKNOWN_USER_HASH);
-    recordLogin(user ?? { email: key }, req, 'echec', 'identifiants');
-    failedAttempt(limit, record);
-    if (user && Number(record.count) < 8 && Number(record.count) + 1 >= 8) {
+    // Compteur partagé : incrémenté sous verrou, à partir de l'état rechargé.
+    const attempts = await lockedLoginWrite(() => {
+      recordLogin(user ?? { email: key }, req, 'echec', 'identifiants');
+      const fresh = getAttempts(limit, 5 * 60 * 1000);
+      failedAttempt(limit, fresh);
+      return Number(fresh.count) + 1;
+    });
+    if (user && attempts === 8) {
       deferSuperAdminAlert({
         eventKey: `login-lockout:${user.id}:${Date.now()}`,
         title: 'Verrouillage temporaire après échecs de connexion',
@@ -233,12 +257,12 @@ router.post('/login', asyncHandler(async (req, res) => {
       : status === 'en_attente'
         ? 'Votre demande de rattachement est en attente de validation par la direction.'
         : "Votre accès a été suspendu par la direction de l'établissement. Contactez-la pour le réactiver.";
-    recordLogin(user, req, 'echec', code.toLowerCase());
+    await lockedLoginWrite(() => recordLogin(user, req, 'echec', code.toLowerCase()));
     throw new HttpError(403, message, { code });
   }
   if (user.role === 'student' && isParentManagedStudent(user.id)
       && (!studentPortalEnabled() || !studentIdentity(db, user.id))) {
-    recordLogin(user, req, 'echec', 'fiche scolaire ou lien inactif');
+    await lockedLoginWrite(() => recordLogin(user, req, 'echec', 'fiche scolaire ou lien inactif'));
     throw new HttpError(403, 'La fiche scolaire ou l’accès individuel est suspendu. Contactez votre parent ou votre établissement.');
   }
   // Code d'accès donné par le parent : valable 48 h, consommé à la première
@@ -247,15 +271,24 @@ router.post('/login', asyncHandler(async (req, res) => {
     const codeState = studentCodeState(user.id);
     if (codeState?.expiresAt) {
       if (Date.parse(codeState.expiresAt) <= Date.now()) {
-        recordLogin(user, req, 'echec', 'code d’accès expiré');
+        await lockedLoginWrite(() => recordLogin(user, req, 'echec', 'code d’accès expiré'));
         throw new HttpError(401, 'Ce code d’accès a expiré. Demandez un nouveau code à votre parent.');
       }
       if (codeState.usedAt) {
-        recordLogin(user, req, 'echec', 'code d’accès déjà utilisé');
+        await lockedLoginWrite(() => recordLogin(user, req, 'echec', 'code d’accès déjà utilisé'));
         throw new HttpError(401, 'Ce code d’accès a déjà servi. Demandez un nouveau code à votre parent.');
       }
-      run('UPDATE student_accounts SET access_code_used_at = ? WHERE user_id = ?', now(), user.id);
-      markDirty();
+      // Usage unique : vérifié et consommé sous verrou, pour qu'un même code ne serve pas deux fois.
+      const consumed = await lockedLoginWrite(() => {
+        const fresh = studentCodeState(user.id);
+        if (fresh?.usedAt) return false;
+        run('UPDATE student_accounts SET access_code_used_at = ? WHERE user_id = ?', now(), user.id);
+        markDirty();
+        return true;
+      });
+      if (!consumed) {
+        throw new HttpError(401, 'Ce code d’accès a déjà servi. Demandez un nouveau code à votre parent.');
+      }
     }
   }
   clearAttempts(limit);

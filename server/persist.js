@@ -175,6 +175,9 @@ async function reloadRemote(expectedVersion) {
   }
 }
 
+/** Vrai pendant qu'une écriture (de n'importe quelle requête) est en cours. */
+export const writeBusy = () => writeInFlight > 0;
+
 /**
  * Se met à niveau avec l'instantané distant le plus récent, sans restriction de
  * fréquence. Utilisé juste avant une écriture : on ne publie jamais une copie
@@ -352,10 +355,11 @@ export function writeGuard() {
     // la réponse part sans attendre le verrou ni la publication. La synchro
     // différée (markDirty → scheduleSync) puis la fin de réponse la publient.
     if (req.method === 'POST' && path === '/api/auth/logout') return next();
-    // Connexion : le verrou (anti force brute partagé) et le rechargement restent
-    // obligatoires. Une connexion réussie répond avant la publication ; un échec est
-    // publié avant réponse pour que le compteur partagé bloque les autres instances.
-    const respondBeforePublish = req.method === 'POST' && path === '/api/auth/login';
+    // Connexion : pas de verrou ni de publication avant réponse. Une connexion réussie
+    // n'écrit que son journal et sa date (publiés en différé, voir scheduleSync). Les écritures
+    // critiques d'un échec (compteur partagé anti force brute) et l'usage d'un code sont faites
+    // sous verrou dans la route (withLockedWrite), avant la réponse.
+    if (req.method === 'POST' && path === '/api/auth/login') return next();
     const oauthCallback = req.method === 'GET' && path === '/api/auth/oauth/google/callback';
     const gmailOAuthCallback = req.method === 'GET' && path === '/api/platform/gmail-inbox/oauth/callback';
     const gmailInboxCron = req.method === 'GET' && path === '/api/cron/gmail-inbox';
@@ -372,7 +376,7 @@ export function writeGuard() {
     const tenantDeletion = req.method === 'DELETE' && /^\/api\/platform\/tenants\/[^/]+$/.test(path);
     const impersonationMutation = req.method === 'POST'
       && /^\/api\/platform\/tenants\/[^/]+\/impersonate(?:\/confirm)?$/.test(path);
-    const protectedAuth = ['/api/auth/login', '/api/auth/mfa/verify', '/api/platform/signup'].includes(path)
+    const protectedAuth = ['/api/auth/mfa/verify', '/api/platform/signup'].includes(path)
       || oauthCallback || gmailOAuthCallback || gmailInboxCron || gmailInboxMutation
       || financialArchive || emailCodeMutation || withdrawalMutation || closureMutation
       || tenantArchivePreparation || tenantDeletion || impersonationMutation;
@@ -429,19 +433,6 @@ export function writeGuard() {
 
     res.end = (chunk, encoding, callback) => {
       if (done) return originalEnd(chunk, encoding, callback);
-      // Seule une connexion réussie répond avant publication. Un échec doit être publié
-      // avant la réponse : le compteur partagé des tentatives doit bloquer les autres instances.
-      if (respondBeforePublish && res.statusCode < 400) {
-        const sent = originalEnd(chunk, encoding, callback);
-        Promise.resolve()
-          .then(() => ctx.commit())
-          .then((result) => {
-            if (!result?.ok) console.error('[persist] publication après connexion non confirmée :', result?.error ?? 'inconnue');
-          })
-          .catch((error) => console.error('[persist] publication après connexion en échec :', error?.message ?? error))
-          .finally(release);
-        return sent;
-      }
       Promise.resolve()
         .then(() => ctx.commit())
         .then((result) => {
@@ -624,9 +615,33 @@ export function scheduleSync(delay = 1200) {
   if (timer) return;
   timer = setTimeout(() => {
     timer = null;
+    // Une écriture a commencé entre-temps : elle publiera elle-même (commit).
+    if (writeInFlight > 0) return;
     void flush();
   }, delay);
   timer.unref?.();
+}
+
+/**
+ * Écriture critique sous verrou : rechargement, écriture, publication confirmée,
+ * puis libération. Lève une erreur (code VERROU_INDISPONIBLE ou PUBLICATION_NON_CONFIRMEE)
+ * si le verrou ou la publication manquent : l'appelant ne doit alors pas confirmer l'action.
+ */
+export async function withLockedWrite(fn, { timeoutMs = 8_000 } = {}) {
+  const ctx = await beginWrite({ timeoutMs });
+  try {
+    if (ctx.durable && (!ctx.leased || ctx.reload?.error)) {
+      throw Object.assign(new Error('verrou ou rechargement indisponible'), { code: 'VERROU_INDISPONIBLE' });
+    }
+    const result = await fn();
+    const committed = await ctx.commit();
+    if (!committed.ok) {
+      throw Object.assign(new Error(committed.error || 'publication non confirmée'), { code: 'PUBLICATION_NON_CONFIRMEE' });
+    }
+    return result;
+  } finally {
+    ctx.release();
+  }
 }
 
 /** Sauvegarde immédiate (sérialisée). */
