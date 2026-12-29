@@ -9,12 +9,15 @@
  * L'accès est ensuite piloté par `accessState()` : `paid_until` dépassé →
  * l'API répond 402 et l'espace se ferme jusqu'au paiement suivant.
  */
+import crypto from 'node:crypto';
 import { all, run, get, now, uid } from './db.js';
+import { fromMinor, toMinor } from './money.js';
+import { createPayment, paymentSucceeded, retrievePayment } from './gateways/optgateway.js';
 import { publicAppUrl } from './env.js';
 import { convert, planById } from './platform.js';
 import { monerailsConfig, publicMonerailsCheckoutUrl } from './momo.js';
 import { toMonerailsMinor } from './monerailsFees.js';
-import { countryOnline, onlineCountryName } from './paymentNetwork.js';
+import { countryOnline, gatewayCredentials, onlineCountryName, optgatewayUsable } from './paymentNetwork.js';
 import { deferConfirmedFeePayment } from './superadmin-alerts.js';
 
 /** Référence lisible d'un abonnement : SUB-2026-00042. */
@@ -58,7 +61,7 @@ function subscriptionMonths(plan, requestedMonths = 1) {
  */
 export function activateSubscription({
   tenant, plan, method = 'mobile_money', phone = null, reference = null, months = null,
-  amountFcfaOverride = null, amountLocalOverride = null,
+  amountFcfaOverride = null, amountLocalOverride = null, currencyOverride = null,
 }) {
   const termMonths = subscriptionMonths(plan, months ?? (plan?.period === 'an' ? 12 : 1));
   const currentEnd = tenant.paid_until ? new Date(tenant.paid_until).getTime() : 0;
@@ -67,7 +70,7 @@ export function activateSubscription({
   const periodStart = periodStartDate.toISOString();
   const periodEnd = addCalendarMonths(periodStartDate, termMonths).toISOString();
   const id = uid('sub');
-  const currency = String(tenant.currency || 'XAF').toUpperCase();
+  const currency = String(currencyOverride || tenant.currency || 'XAF').toUpperCase();
   const chargeMonths = plan.period === 'an' ? 1 : termMonths;
   const defaultAmountFcfa = plan.priceFcfa * chargeMonths;
   const amountFcfa = Number.isSafeInteger(amountFcfaOverride) && amountFcfaOverride >= 0
@@ -227,9 +230,11 @@ export function noteIntentFailure(intent, { code = null, message = null, status 
 }
 
 /** Abonnement correspondant à une référence de paiement (webhook, page de retour). */
-export function subscriptionIntent(reference) {
+export const SUBSCRIPTION_PROVIDERS = ['monerails', 'optgateway'];
+
+export function subscriptionIntent(reference, providers = ['monerails']) {
   const intent = get('SELECT * FROM payment_intents WHERE reference = ?', String(reference ?? ''));
-  if (!intent || intent.provider !== 'monerails' || intent.invoice_id != null) return null;
+  if (!intent || !providers.includes(intent.provider) || intent.invoice_id != null) return null;
   let payload = {};
   try { payload = JSON.parse(intent.payload || '{}'); } catch { /* ancien format */ }
   if (payload.kind !== 'subscription') return null;
@@ -288,7 +293,8 @@ export function activateFromIntent(intent) {
     return { ok: false, error: String(error?.message ?? error) };
   }
   const subscription = activateSubscription({
-    tenant, plan, method: 'mobile_money', phone: intent.msisdn ?? null, months,
+    tenant, plan, method: payload.method === 'card' ? 'carte' : 'mobile_money', phone: intent.msisdn ?? null, months,
+    currencyOverride: intent.currency ?? null,
     amountFcfaOverride: Number.isSafeInteger(payload.amountFcfa) && payload.amountFcfa >= 0 ? payload.amountFcfa : null,
     amountLocalOverride: Number.isFinite(payload.amountLocal) && payload.amountLocal >= 0 ? payload.amountLocal : null,
   });
@@ -306,7 +312,7 @@ export function activateFromIntent(intent) {
 
 /** Libellé public d'une référence (page de retour, sans donnée sensible). */
 export function publicSubscriptionState(reference) {
-  const found = subscriptionIntent(reference);
+  const found = subscriptionIntent(reference, SUBSCRIPTION_PROVIDERS);
   if (!found) return { found: false };
   const tenant = get('SELECT id, name, plan, status, paid_until FROM tenants WHERE id = ?', found.intent.school_id);
   return {
@@ -333,10 +339,11 @@ export function publicSubscriptionState(reference) {
  * répond pas ou ne reconnaît pas la session, on ne touche à rien et on le dit.
  */
 export async function reconcileSubscription(reference) {
-  const found = subscriptionIntent(reference);
+  const found = subscriptionIntent(reference, SUBSCRIPTION_PROVIDERS);
   if (!found) return { ok: false, state: 'inconnu', error: 'Paiement introuvable.' };
   const { intent } = found;
   if (intent.status === 'paye') return { ok: true, state: 'paye', alreadyConfirmed: true };
+  if (intent.provider === 'optgateway') return reconcileOptgatewaySubscription(intent);
   const config = monerailsConfig();
   if (!config.apiKey) return { ok: false, state: 'indetermine', error: "Clé Monerails absente." };
   if (!intent.external_ref) return { ok: false, state: 'indetermine', error: 'Session de paiement inconnue.' };
@@ -382,6 +389,173 @@ export async function reconcileSubscription(reference) {
   return { ok: false, state: 'en_attente' };
 }
 
+/* ----------------------------- OPT Gateway (carte) ----------------------------- */
+
+/** Pays où la carte OPT Gateway est proposée pour l'abonnement (USD ou CDF). */
+export const OPT_CARD_COUNTRY = 'CD';
+export const OPT_CARD_CURRENCIES = ['USD', 'CDF'];
+
+/**
+ * Montant d'une offre en carte OPT Gateway, dans la devise choisie.
+ * Même règle de durée que Monerails : une offre annuelle se paie en une fois.
+ */
+export function optgatewayCardQuote(plan, currency, requestedMonths = 1) {
+  const code = String(currency ?? '').toUpperCase();
+  if (!plan || !OPT_CARD_CURRENCIES.includes(code)) return null;
+  let termMonths;
+  try { termMonths = subscriptionMonths(plan, requestedMonths); } catch { return null; }
+  const chargeMonths = plan.period === 'an' ? 1 : termMonths;
+  const fcfa = plan.priceFcfa * chargeMonths;
+  const major = convert(fcfa, code);
+  const minor = toMinor(major, code);
+  if (!Number.isSafeInteger(minor) || minor <= 0) return null;
+  return { currency: code, amountMajor: major, amountMinor: minor, fcfa, termMonths };
+}
+
+/** Carte OPT disponible pour cet établissement : RDC, pays ouvert, passerelle prête pour la carte. */
+export function optgatewayCardAvailable(tenant) {
+  const country = String(tenant?.country_code ?? '').toUpperCase();
+  return country === OPT_CARD_COUNTRY && countryOnline(country)
+    && optgatewayUsable(country, 'card').length > 0;
+}
+
+function optgatewayReference() {
+  for (let attempt = 0; attempt < 5; attempt += 1) {
+    const reference = `ABO-${crypto.randomBytes(5).toString('hex').toUpperCase()}`;
+    if (!get('SELECT id FROM payment_intents WHERE reference = ?', reference)) return reference;
+  }
+  return null;
+}
+
+function safeOptgatewayUrl(value) {
+  try {
+    const url = new URL(String(value ?? ''));
+    const host = url.hostname.toLowerCase();
+    const trusted = host === 'optgateway.com' || host.endsWith('.optgateway.com');
+    return url.protocol === 'https:' && trusted && !url.username && !url.password ? url.href : null;
+  } catch { return null; }
+}
+
+/**
+ * Ouvre un paiement par carte OPT Gateway pour un abonnement (USD ou CDF).
+ * Seule la relecture chez OPT Gateway (ou le webhook signé, suivi d'une relecture)
+ * active l'abonnement. Une seule demande en attente à la fois.
+ */
+export async function startOptgatewaySubscriptionCheckout({
+  tenant, plan, currency, months = 1, returnUrlFor,
+}) {
+  const planInfo = planById(plan);
+  if (!planInfo) return { ok: false, status: 400, error: 'Offre inconnue.' };
+  if (planInfo.manualOnly) {
+    return { ok: false, status: 400, error: 'L’offre Université se souscrit sur demande et ne peut pas être payée en ligne.' };
+  }
+  const country = String(tenant?.country_code ?? '').toUpperCase();
+  if (country !== OPT_CARD_COUNTRY) {
+    return { ok: false, status: 400, error: 'Le paiement par carte en dollars ou en francs congolais est réservé aux établissements de RDC.' };
+  }
+  if (!countryOnline(country)) {
+    return { ok: false, status: 409, error: `Le paiement en ligne est momentanément fermé pour ${onlineCountryName(country)}.` };
+  }
+  const [gateway] = optgatewayUsable(country, 'card');
+  if (!gateway) {
+    return { ok: false, status: 409, error: 'Le paiement par carte n’est pas encore activé pour votre pays. Contactez notre équipe.' };
+  }
+  const quote = optgatewayCardQuote(planInfo, currency, months);
+  if (!quote) return { ok: false, status: 400, error: 'Devise non prise en charge : choisissez USD ou CDF.' };
+
+  const waiting = all(
+    `SELECT id, payload FROM payment_intents
+      WHERE provider = 'optgateway' AND invoice_id IS NULL AND school_id = ? AND status = 'en_attente'`,
+    tenant.id,
+  ).some((row) => {
+    try { return JSON.parse(row.payload || '{}').kind === 'subscription'; } catch { return false; }
+  });
+  if (waiting) {
+    return { ok: false, status: 409, error: 'Un paiement d’abonnement est déjà en attente. Vérifiez-le avant de recommencer.' };
+  }
+
+  const credentials = gatewayCredentials(gateway.id);
+  const reference = optgatewayReference();
+  if (!reference) return { ok: false, status: 503, error: 'Référence de paiement indisponible, réessayez.' };
+  const intentId = uid('pmi');
+  const timestamp = now();
+  const payload = {
+    kind: 'subscription', planId: planInfo.id, months: quote.termMonths, tenantName: tenant.name,
+    amountFcfa: quote.fcfa, amountLocal: quote.amountMajor, gatewayId: gateway.id,
+    method: 'card', methodLabel: 'Carte bancaire',
+  };
+  run(
+    `INSERT INTO payment_intents (id, reference, school_id, invoice_id, student_id, provider, msisdn,
+       amount_minor, currency, status, external_ref, payload, created_at, updated_at, confirmed_at)
+     VALUES (?, ?, ?, NULL, NULL, 'optgateway', NULL, ?, ?, 'en_attente', NULL, ?, ?, ?, NULL)`,
+    intentId, reference, tenant.id, quote.amountMinor, quote.currency, JSON.stringify(payload), timestamp, timestamp,
+  );
+
+  let payment;
+  try {
+    payment = await createPayment({
+      apiKey: credentials.apiKey,
+      amount: fromMinor(quote.amountMinor, quote.currency),
+      currency: quote.currency,
+      reference,
+      method: 'card',
+      description: `Abonnement ${planInfo.name} · ${quote.termMonths} mois`,
+      metadata: { kind: 'subscription', intent: reference },
+      returnUrl: typeof returnUrlFor === 'function' ? returnUrlFor(reference) : null,
+    });
+  } catch (error) {
+    run(`UPDATE payment_intents SET status = 'echec', payload = ?, updated_at = ? WHERE id = ?`,
+      JSON.stringify({ ...payload, failure: { code: 'creation', message: String(error.message).slice(0, 240), at: now() } }),
+      now(), intentId);
+    return { ok: false, status: error.status && error.status < 500 ? 400 : 502, error: String(error.message).slice(0, 240) };
+  }
+  const checkoutUrl = safeOptgatewayUrl(payment.nextAction?.type === 'redirect' ? payment.nextAction.url : null);
+  if (!payment.id || !checkoutUrl) {
+    run(`UPDATE payment_intents SET status = 'echec', payload = ?, updated_at = ? WHERE id = ?`,
+      JSON.stringify({ ...payload, failure: { code: 'lien', message: 'Lien de paiement OPT Gateway absent ou non reconnu.', at: now() } }),
+      now(), intentId);
+    return { ok: false, status: 502, error: 'OPT Gateway n’a pas renvoyé de page de paiement sécurisée. Aucun lien ne sera ouvert.' };
+  }
+  run(`UPDATE payment_intents SET external_ref = ?, payload = ?, updated_at = ? WHERE id = ?`,
+    payment.id, JSON.stringify({ ...payload, providerStatus: payment.status, nextAction: payment.nextAction }).slice(0, 4000),
+    now(), intentId);
+  return {
+    ok: true, reference, url: checkoutUrl, amount: quote.amountMinor, currency: quote.currency,
+    plan: planInfo.id, months: quote.termMonths,
+    mode: String(credentials.apiKey).startsWith('sk_live_') ? 'live' : 'test',
+  };
+}
+
+/** Relecture d'un paiement d'abonnement OPT Gateway : active seulement si OPT confirme le montant exact. */
+async function reconcileOptgatewaySubscription(intent) {
+  if (!intent.external_ref) return { ok: false, state: 'indetermine', error: 'Session de paiement inconnue.' };
+  let payload = {};
+  try { payload = JSON.parse(intent.payload || '{}'); } catch { /* ancien format */ }
+  const credentials = gatewayCredentials(payload.gatewayId);
+  if (!credentials?.apiKey) return { ok: false, state: 'indetermine', error: 'Passerelle OPT Gateway introuvable.' };
+  let payment;
+  try {
+    payment = await retrievePayment({ apiKey: credentials.apiKey, paymentId: intent.external_ref });
+  } catch (error) {
+    return { ok: false, state: 'indetermine', error: `OPT Gateway injoignable : ${String(error?.message ?? error).slice(0, 120)}` };
+  }
+  const expected = { reference: intent.reference, currency: intent.currency, amount: fromMinor(intent.amount_minor, intent.currency) };
+  if (paymentSucceeded(payment, expected)) {
+    const activated = activateFromIntent(intent);
+    return activated.ok
+      ? { ok: true, state: 'paye', activated }
+      : { ok: false, state: 'incoherent', error: activated.error ?? 'Activation impossible.' };
+  }
+  if (payment?.status === 'succeeded') {
+    return { ok: false, state: 'incoherent', error: 'Paiement OPT Gateway réussi mais différent de la demande (référence, devise ou montant).' };
+  }
+  if (['failed', 'expired', 'cancelled'].includes(payment?.status)) {
+    const failure = noteIntentFailure(intent, { code: payment.status, message: null });
+    return { ok: false, state: 'echec', failure };
+  }
+  return { ok: false, state: 'en_attente' };
+}
+
 /**
  * Repasse sur les intentions d'abonnement en attente des derniers jours.
  * Utilisé par l'équipe (console) quand un webhook n'est pas arrivé.
@@ -390,7 +564,7 @@ export async function reconcilePendingSubscriptions({ days = 7, limit = 25 } = {
   const since = new Date(Date.now() - days * 86400000).toISOString();
   const rows = all(
     `SELECT reference FROM payment_intents
-      WHERE provider = 'monerails' AND invoice_id IS NULL AND status = 'en_attente'
+      WHERE provider IN ('monerails', 'optgateway') AND invoice_id IS NULL AND status = 'en_attente'
         AND created_at >= ? ORDER BY created_at DESC LIMIT ?`,
     since, limit,
   );

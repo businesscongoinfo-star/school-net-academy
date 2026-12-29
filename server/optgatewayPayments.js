@@ -10,6 +10,7 @@
 import crypto from 'node:crypto';
 import { db, get, run, now, uid, all } from './db.js';
 import { confirmIntent } from './routes/finance.js';
+import { activateFromIntent } from './subscriptions.js';
 import { fromMinor } from './money.js';
 import { gatewayCredentials, optgatewayUsable } from './paymentNetwork.js';
 import {
@@ -125,6 +126,12 @@ export async function refreshOptgatewayIntent(intent) {
   const payment = await retrievePayment({ apiKey: credentials.apiKey, paymentId: intent.external_ref });
   const expected = { reference: intent.reference, currency: intent.currency, amount: fromMinor(intent.amount_minor, intent.currency) };
   if (paymentSucceeded(payment, expected)) {
+    // Abonnement de l'école : activé seulement après relecture du montant exact.
+    if (intent.invoice_id == null && stored.kind === 'subscription') {
+      const activated = activateFromIntent(intent);
+      if (!activated.ok) return { status: 'incoherent', error: activated.error ?? 'Activation impossible.' };
+      return { status: 'paye', alreadyConfirmed: Boolean(activated.alreadyConfirmed) };
+    }
     const result = await confirmIntent(intentOf(intent.reference, intent.school_id), null, {
       id: payment.id, status: payment.status, amount: payment.amount, currency: payment.currency,
     });

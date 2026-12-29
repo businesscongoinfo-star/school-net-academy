@@ -24,7 +24,10 @@ import {
 } from '../settings.js';
 import { demoState, purgeDemoData, demoSeedAllowed } from '../demo.js';
 import { monerailsConfig, testMonerails, providersPublic, createSelfTestSession } from '../momo.js';
-import { activateSubscription, addCalendarMonths, startSubscriptionCheckout } from '../subscriptions.js';
+import {
+  activateSubscription, addCalendarMonths, optgatewayCardAvailable, optgatewayCardQuote,
+  startOptgatewaySubscriptionCheckout, startSubscriptionCheckout,
+} from '../subscriptions.js';
 import {
   ADAPTERS, countriesTable, providers, gateways, createGateway, updateGateway, deleteGateway,
   setCountryRule, withdrawalPolicy, setWithdrawalPolicy,
@@ -2222,7 +2225,19 @@ router.get('/billing', asyncHandler(async (req, res) => {
     teamUsage,
     paymentControls: {
       subscriptionOnline: tenantFeatureEnabled(tenant.id, 'abonnement_saas_en_ligne'),
+      // Carte OPT Gateway (RDC) : paiement en USD ou en CDF, prix par offre.
+      optgatewayCard: tenantFeatureEnabled(tenant.id, 'abonnement_saas_en_ligne') && optgatewayCardAvailable(tenant),
     },
+    optgatewayCard: tenantFeatureEnabled(tenant.id, 'abonnement_saas_en_ligne') && optgatewayCardAvailable(tenant)
+      && !activeSubscription
+      ? {
+        currencies: ['USD', 'CDF'],
+        prices: Object.fromEntries(getPlanCatalog().filter((plan) => !plan.manualOnly).map((plan) => [plan.id, {
+          USD: optgatewayCardQuote(plan, 'USD', 1)?.amountMajor ?? null,
+          CDF: optgatewayCardQuote(plan, 'CDF', 1)?.amountMajor ?? null,
+        }])),
+      }
+      : null,
     // Les prix du catalogue et les montants payés ne sont pas envoyés au compte
     // école tant qu'une période souscrite est active.
     plans: activeSubscription ? [] : getPlanCatalog().map((plan) => catalogPlan(plan, currency)),
@@ -2267,6 +2282,38 @@ router.post('/billing/checkout', asyncHandler(async (req, res) => {
   if (!result.ok) return res.status(502).json({ ok: false, error: result.error });
   await logEvent('abonnement.paiement_en_ligne', {
     tenantId: tenant.id, plan: plan.id, reference: result.reference, mode: result.mode,
+  });
+  res.status(201).json({ ok: true, ...result });
+}));
+
+/**
+ * Abonnement payé par carte OPT Gateway (écoles de RDC, en USD ou en CDF).
+ * Même garde que le paiement en ligne : seul le prestataire confirme, par relecture.
+ */
+router.post('/billing/checkout-optgateway', asyncHandler(async (req, res) => {
+  if (!req.user) return res.status(401).json({ error: 'Non authentifié.' });
+  if (req.user.role !== 'admin') throw forbidden();
+  const tenant = req.user.tenantId ? get('SELECT * FROM tenants WHERE id = ?', req.user.tenantId) : null;
+  if (!tenant) throw badRequest('Aucun établissement associé à ce compte.');
+  if (!tenantFeatureEnabled(tenant.id, 'abonnement_saas_en_ligne')) {
+    throw forbidden('Le paiement en ligne de l’abonnement est désactivé pour cet établissement. Déclarez le règlement hors ligne ou contactez la plateforme.');
+  }
+  preventDuplicateActivePurchase(tenant);
+  const data = parseBody(z.object({
+    plan: z.string().min(2).max(20),
+    currency: z.enum(['USD', 'CDF']),
+    months: z.coerce.number().int().min(1).max(12).optional(),
+  }), req.body);
+  const plan = sellablePlanById(data.plan);
+  if (!plan) throw badRequest('Offre inconnue.');
+  if (plan.manualOnly) throw badRequest('L’offre Université ne peut pas être réglée en ligne. Contactez notre service pour l’activation manuelle.');
+  const result = await startOptgatewaySubscriptionCheckout({
+    tenant, plan: plan.id, currency: data.currency, months: data.months ?? 1,
+    returnUrlFor: (reference) => `${publicAppUrl()}/paiement/succes?ref=${encodeURIComponent(reference)}`,
+  });
+  if (!result.ok) return res.status(result.status ?? 502).json({ ok: false, error: result.error });
+  await logEvent('abonnement.paiement_en_ligne', {
+    tenantId: tenant.id, plan: plan.id, reference: result.reference, mode: result.mode, provider: 'optgateway', currency: result.currency,
   });
   res.status(201).json({ ok: true, ...result });
 }));
