@@ -508,7 +508,8 @@ export async function startOptgatewaySubscriptionCheckout({
   }
   const waiting = waitingOptgatewaySubscriptionRows(tenant.id)[0];
   if (waiting) {
-    return { ok: false, status: 409, error: `Un paiement d’abonnement est déjà en attente (référence ${waiting.reference}). OPT Gateway ne l’a pas encore confirmé : attendez la confirmation sur votre téléphone, puis réessayez.` };
+    const minutes = Math.round(OPTGATEWAY_PENDING_WINDOW_MS / 60000);
+    return { ok: false, status: 409, error: `Un paiement d’abonnement est déjà en attente (référence ${waiting.reference}). OPT Gateway ne l’a pas encore confirmé. Validez la demande sur votre téléphone ; sans confirmation, une nouvelle demande sera possible ${minutes} minutes après la première.` };
   }
 
   const credentials = gatewayCredentials(gateway.id);
@@ -566,9 +567,12 @@ export async function startOptgatewaySubscriptionCheckout({
   };
 }
 
+/** Délai après lequel une demande d'abonnement OPT non confirmée est fermée (une nouvelle demande devient possible). */
+export const OPTGATEWAY_PENDING_WINDOW_MS = 30 * 60 * 1000;
+
 function waitingOptgatewaySubscriptionRows(schoolId) {
   return all(
-    `SELECT reference, payload FROM payment_intents
+    `SELECT id, reference, payload, created_at FROM payment_intents
       WHERE provider = 'optgateway' AND invoice_id IS NULL AND school_id = ? AND status = 'en_attente'
       ORDER BY created_at DESC LIMIT 5`,
     schoolId,
@@ -579,14 +583,30 @@ function waitingOptgatewaySubscriptionRows(schoolId) {
 
 /**
  * Relit chez OPT Gateway les demandes d'abonnement encore « en attente » de l'école.
- * Une demande expirée, refusée ou déjà payée ne doit pas bloquer une nouvelle tentative.
- * Une erreur de relecture ne bloque rien : la demande reste en attente.
+ * - expirée, refusée ou déjà payée chez OPT : fermée ou activée ;
+ * - toujours sans réponse de OPT après OPTGATEWAY_PENDING_WINDOW_MS : fermée, pour
+ *   qu'une nouvelle demande reste possible. Un paiement confirmé plus tard par OPT est
+ *   encore activé à la relecture ou au webhook (l'abonnement est prolongé, rien n'est perdu) ;
+ * - sinon la demande reste en attente et bloque une nouvelle tentative (double encaissement évité).
  */
 export async function releaseWaitingOptgatewaySubscriptions(schoolId) {
   const outcomes = [];
   for (const row of waitingOptgatewaySubscriptionRows(schoolId)) {
     try {
       const outcome = await reconcileSubscription(row.reference);
+      if (outcome.state === 'paye' || outcome.state === 'echec' || outcome.state === 'incoherent') {
+        outcomes.push({ reference: row.reference, state: outcome.state });
+        continue;
+      }
+      const age = Date.now() - Date.parse(String(row.created_at ?? ''));
+      if (Number.isFinite(age) && age >= OPTGATEWAY_PENDING_WINDOW_MS) {
+        const intent = get('SELECT * FROM payment_intents WHERE id = ?', row.id);
+        if (intent?.status === 'en_attente') {
+          noteIntentFailure(intent, { code: 'delai_depasse', message: 'Pas de confirmation d’OPT Gateway dans le délai prévu.' });
+        }
+        outcomes.push({ reference: row.reference, state: 'expiree' });
+        continue;
+      }
       outcomes.push({ reference: row.reference, state: outcome.state });
     } catch (error) {
       outcomes.push({ reference: row.reference, state: 'indetermine', error: String(error?.message ?? error).slice(0, 120) });
