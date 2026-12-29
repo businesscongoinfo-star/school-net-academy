@@ -12,7 +12,7 @@
 import crypto from 'node:crypto';
 import { all, run, get, now, uid } from './db.js';
 import { fromMinor, toMinor } from './money.js';
-import { createPayment, paymentSucceeded, retrievePayment } from './gateways/optgateway.js';
+import { createPayment, paymentSucceeded, retrievePayment, normalizePhone } from './gateways/optgateway.js';
 import { publicAppUrl } from './env.js';
 import { convert, planById } from './platform.js';
 import { monerailsConfig, publicMonerailsCheckoutUrl } from './momo.js';
@@ -394,6 +394,19 @@ export async function reconcileSubscription(reference) {
 /** Pays où la carte OPT Gateway est proposée pour l'abonnement (USD ou CDF). */
 export const OPT_CARD_COUNTRY = 'CD';
 export const OPT_CARD_CURRENCIES = ['USD', 'CDF'];
+/** Plafond OPT Gateway du mobile money (CDF), au-delà : carte seulement. */
+export const OPT_MOBILE_MONEY_MAX_CDF = 1_000_000;
+export const OPT_MOBILE_MONEY_MIN_CDF = 1_000;
+
+/**
+ * Devise d'affichage des prix de la plateforme : USD pour la RDC (les écoles y
+ * paient désormais en dollars), devise de l'établissement sinon.
+ */
+export function displayCurrencyOf(tenant) {
+  const country = String(tenant?.country_code ?? '').toUpperCase();
+  if (country === OPT_CARD_COUNTRY) return 'USD';
+  return String(tenant?.currency || 'XAF').toUpperCase();
+}
 
 /**
  * Montant d'une offre en carte OPT Gateway, dans la devise choisie.
@@ -419,6 +432,13 @@ export function optgatewayCardAvailable(tenant) {
     && optgatewayUsable(country, 'card').length > 0;
 }
 
+/** Mobile money OPT disponible (RDC, passerelle prête pour le mobile money). */
+export function optgatewayMobileMoneyAvailable(tenant) {
+  const country = String(tenant?.country_code ?? '').toUpperCase();
+  return country === OPT_CARD_COUNTRY && countryOnline(country)
+    && optgatewayUsable(country, 'mobile_money').length > 0;
+}
+
 function optgatewayReference() {
   for (let attempt = 0; attempt < 5; attempt += 1) {
     const reference = `ABO-${crypto.randomBytes(5).toString('hex').toUpperCase()}`;
@@ -442,7 +462,7 @@ function safeOptgatewayUrl(value) {
  * active l'abonnement. Une seule demande en attente à la fois.
  */
 export async function startOptgatewaySubscriptionCheckout({
-  tenant, plan, currency, months = 1, returnUrlFor,
+  tenant, plan, currency, months = 1, returnUrlFor, method = 'card', phone = null,
 }) {
   const planInfo = planById(plan);
   if (!planInfo) return { ok: false, status: 400, error: 'Offre inconnue.' };
@@ -456,12 +476,29 @@ export async function startOptgatewaySubscriptionCheckout({
   if (!countryOnline(country)) {
     return { ok: false, status: 409, error: `Le paiement en ligne est momentanément fermé pour ${onlineCountryName(country)}.` };
   }
-  const [gateway] = optgatewayUsable(country, 'card');
-  if (!gateway) {
-    return { ok: false, status: 409, error: 'Le paiement par carte n’est pas encore activé pour votre pays. Contactez notre équipe.' };
+  if (method !== 'card' && method !== 'mobile_money') {
+    return { ok: false, status: 400, error: 'Moyen de paiement non proposé pour cette passerelle.' };
   }
-  const quote = optgatewayCardQuote(planInfo, currency, months);
+  const [gateway] = optgatewayUsable(country, method);
+  if (!gateway) {
+    return { ok: false, status: 409, error: method === 'card'
+      ? 'Le paiement par carte n’est pas encore activé pour votre pays. Contactez notre équipe.'
+      : 'Le paiement Mobile Money n’est pas encore activé pour votre pays. Contactez notre équipe.' };
+  }
+  // Mobile money : OPT Gateway encaisse en CDF uniquement.
+  const effectiveCurrency = method === 'mobile_money' ? 'CDF' : currency;
+  const quote = optgatewayCardQuote(planInfo, effectiveCurrency, months);
   if (!quote) return { ok: false, status: 400, error: 'Devise non prise en charge : choisissez USD ou CDF.' };
+  if (method === 'mobile_money') {
+    if (quote.amountMinor < OPT_MOBILE_MONEY_MIN_CDF || quote.amountMinor > OPT_MOBILE_MONEY_MAX_CDF) {
+      return { ok: false, status: 400, error: 'Ce montant dépasse le plafond Mobile Money (1 000 000 CDF) : réglez par carte en dollars.' };
+    }
+    if (!phone) return { ok: false, status: 400, error: 'Numéro Mobile Money requis.' };
+  }
+  let normalizedPhone = null;
+  if (method === 'mobile_money') {
+    try { normalizedPhone = normalizePhone(phone); } catch { return { ok: false, status: 400, error: 'Numéro Mobile Money invalide : format international requis (+243…).' }; }
+  }
 
   const waiting = all(
     `SELECT id, payload FROM payment_intents
@@ -482,13 +519,13 @@ export async function startOptgatewaySubscriptionCheckout({
   const payload = {
     kind: 'subscription', planId: planInfo.id, months: quote.termMonths, tenantName: tenant.name,
     amountFcfa: quote.fcfa, amountLocal: quote.amountMajor, gatewayId: gateway.id,
-    method: 'card', methodLabel: 'Carte bancaire',
+    method, methodLabel: method === 'card' ? 'Carte bancaire' : 'Mobile Money',
   };
   run(
     `INSERT INTO payment_intents (id, reference, school_id, invoice_id, student_id, provider, msisdn,
        amount_minor, currency, status, external_ref, payload, created_at, updated_at, confirmed_at)
-     VALUES (?, ?, ?, NULL, NULL, 'optgateway', NULL, ?, ?, 'en_attente', NULL, ?, ?, ?, NULL)`,
-    intentId, reference, tenant.id, quote.amountMinor, quote.currency, JSON.stringify(payload), timestamp, timestamp,
+     VALUES (?, ?, ?, NULL, NULL, 'optgateway', ?, ?, ?, 'en_attente', NULL, ?, ?, ?, NULL)`,
+    intentId, reference, tenant.id, normalizedPhone, quote.amountMinor, quote.currency, JSON.stringify(payload), timestamp, timestamp,
   );
 
   let payment;
@@ -498,10 +535,11 @@ export async function startOptgatewaySubscriptionCheckout({
       amount: fromMinor(quote.amountMinor, quote.currency),
       currency: quote.currency,
       reference,
-      method: 'card',
+      method,
+      phone: normalizedPhone,
       description: `Abonnement ${planInfo.name} · ${quote.termMonths} mois`,
       metadata: { kind: 'subscription', intent: reference },
-      returnUrl: typeof returnUrlFor === 'function' ? returnUrlFor(reference) : null,
+      returnUrl: method === 'card' && typeof returnUrlFor === 'function' ? returnUrlFor(reference) : null,
     });
   } catch (error) {
     run(`UPDATE payment_intents SET status = 'echec', payload = ?, updated_at = ? WHERE id = ?`,
@@ -509,7 +547,9 @@ export async function startOptgatewaySubscriptionCheckout({
       now(), intentId);
     return { ok: false, status: error.status && error.status < 500 ? 400 : 502, error: String(error.message).slice(0, 240) };
   }
-  const checkoutUrl = safeOptgatewayUrl(payment.nextAction?.type === 'redirect' ? payment.nextAction.url : null);
+  const checkoutUrl = method === 'card'
+    ? safeOptgatewayUrl(payment.nextAction?.type === 'redirect' ? payment.nextAction.url : null)
+    : (payment.id ? returnUrlFor?.(reference) ?? null : null);
   if (!payment.id || !checkoutUrl) {
     run(`UPDATE payment_intents SET status = 'echec', payload = ?, updated_at = ? WHERE id = ?`,
       JSON.stringify({ ...payload, failure: { code: 'lien', message: 'Lien de paiement OPT Gateway absent ou non reconnu.', at: now() } }),

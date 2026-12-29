@@ -226,6 +226,7 @@ function sendDocument(res, resource) {
 function targetAvailable(tenant) {
   const target = collectionTarget(tenant);
   if (!target.ok) throw badRequest(target.reason);
+  if (target.provider.adapter !== 'monerails') throw badRequest('Pour la RDC, les encaissements en ligne passent par OPT Gateway : utilisez le paiement OPT Gateway.');
   return target;
 }
 
@@ -324,8 +325,8 @@ router.get('/context', asyncHandler(async (req, res) => {
     decimals: decimalsOf(tenant.currency),
     country: String(tenant.country_code ?? '').toUpperCase(),
     onlineCollection: settingsOf(schoolId).onlineCollection,
-    paymentReady: collection.ok,
-    paymentReason: collection.ok ? null : collection.reason,
+    paymentReady: collection.ok && collection.provider.adapter === 'monerails',
+    paymentReason: collection.ok && collection.provider.adapter !== 'monerails' ? 'Pour la RDC, les encaissements en ligne passent par OPT Gateway : utilisez le paiement OPT Gateway.' : (collection.ok ? null : collection.reason),
     operators: options,
   };
   if (req.user.role === 'admin') {

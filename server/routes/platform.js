@@ -25,8 +25,8 @@ import {
 import { demoState, purgeDemoData, demoSeedAllowed } from '../demo.js';
 import { monerailsConfig, testMonerails, providersPublic, createSelfTestSession } from '../momo.js';
 import {
-  activateSubscription, addCalendarMonths, optgatewayCardAvailable, optgatewayCardQuote,
-  startOptgatewaySubscriptionCheckout, startSubscriptionCheckout,
+  activateSubscription, addCalendarMonths, displayCurrencyOf, optgatewayCardAvailable, optgatewayCardQuote,
+  optgatewayMobileMoneyAvailable, startOptgatewaySubscriptionCheckout, startSubscriptionCheckout,
 } from '../subscriptions.js';
 import {
   ADAPTERS, countriesTable, providers, gateways, createGateway, updateGateway, deleteGateway,
@@ -2186,7 +2186,8 @@ router.get('/billing', asyncHandler(async (req, res) => {
   const invoices = all(
     'SELECT * FROM subscriptions WHERE tenant_id = ? ORDER BY created_at DESC LIMIT 12', tenant.id,
   );
-  const currency = tenant.currency || 'XAF';
+  // RDC : prix affichés en dollars. Les lignes déjà facturées gardent leur devise.
+  const currency = displayCurrencyOf(tenant);
   const access = accessState(tenant);
   const activeSubscription = paidSubscriptionIsActive(tenant);
   const nowMs = Date.now();
@@ -2225,13 +2226,18 @@ router.get('/billing', asyncHandler(async (req, res) => {
     teamUsage,
     paymentControls: {
       subscriptionOnline: tenantFeatureEnabled(tenant.id, 'abonnement_saas_en_ligne'),
-      // Carte OPT Gateway (RDC) : paiement en USD ou en CDF, prix par offre.
       optgatewayCard: tenantFeatureEnabled(tenant.id, 'abonnement_saas_en_ligne') && optgatewayCardAvailable(tenant),
+      optgatewayMobileMoney: tenantFeatureEnabled(tenant.id, 'abonnement_saas_en_ligne') && optgatewayMobileMoneyAvailable(tenant),
     },
-    optgatewayCard: tenantFeatureEnabled(tenant.id, 'abonnement_saas_en_ligne') && optgatewayCardAvailable(tenant)
-      && !activeSubscription
+    // OPT Gateway (RDC) : carte en USD ou CDF, mobile money en CDF ; prix par offre.
+    optgatewayCard: tenantFeatureEnabled(tenant.id, 'abonnement_saas_en_ligne')
+      && (optgatewayCardAvailable(tenant) || optgatewayMobileMoneyAvailable(tenant)) && !activeSubscription
       ? {
         currencies: ['USD', 'CDF'],
+        methods: {
+          card: optgatewayCardAvailable(tenant),
+          mobile_money: optgatewayMobileMoneyAvailable(tenant),
+        },
         prices: Object.fromEntries(getPlanCatalog().filter((plan) => !plan.manualOnly).map((plan) => [plan.id, {
           USD: optgatewayCardQuote(plan, 'USD', 1)?.amountMajor ?? null,
           CDF: optgatewayCardQuote(plan, 'CDF', 1)?.amountMajor ?? null,
@@ -2264,6 +2270,7 @@ router.post('/billing/checkout', asyncHandler(async (req, res) => {
   if (req.user.role !== 'admin') throw forbidden();
   const tenant = req.user.tenantId ? get('SELECT * FROM tenants WHERE id = ?', req.user.tenantId) : null;
   if (!tenant) throw badRequest('Aucun établissement associé à ce compte.');
+  if (String(tenant.country_code ?? '').toUpperCase() === 'CD') throw badRequest('Pour la RDC, les encaissements en ligne passent par OPT Gateway : utilisez le paiement OPT Gateway.');
   if (!tenantFeatureEnabled(tenant.id, 'abonnement_saas_en_ligne')) {
     throw forbidden('Le paiement en ligne de l’abonnement est désactivé pour cet établissement. Déclarez le règlement hors ligne ou contactez la plateforme.');
   }
@@ -2301,7 +2308,9 @@ router.post('/billing/checkout-optgateway', asyncHandler(async (req, res) => {
   preventDuplicateActivePurchase(tenant);
   const data = parseBody(z.object({
     plan: z.string().min(2).max(20),
-    currency: z.enum(['USD', 'CDF']),
+    method: z.enum(['card', 'mobile_money']).default('card'),
+    currency: z.enum(['USD', 'CDF']).default('USD'),
+    phone: z.string().max(40).nullable().optional(),
     months: z.coerce.number().int().min(1).max(12).optional(),
   }), req.body);
   const plan = sellablePlanById(data.plan);
@@ -2309,6 +2318,7 @@ router.post('/billing/checkout-optgateway', asyncHandler(async (req, res) => {
   if (plan.manualOnly) throw badRequest('L’offre Université ne peut pas être réglée en ligne. Contactez notre service pour l’activation manuelle.');
   const result = await startOptgatewaySubscriptionCheckout({
     tenant, plan: plan.id, currency: data.currency, months: data.months ?? 1,
+    method: data.method, phone: data.phone ?? null,
     returnUrlFor: (reference) => `${publicAppUrl()}/paiement/succes?ref=${encodeURIComponent(reference)}`,
   });
   if (!result.ok) return res.status(result.status ?? 502).json({ ok: false, error: result.error });

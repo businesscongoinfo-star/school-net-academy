@@ -26,7 +26,7 @@ import {
 } from '../momo.js';
 import { walletOf, requestWithdrawal, publicWithdrawal, syncMonerailsPayout } from '../wallet.js';
 import { startOptgatewayInvoicePayment, refreshOptgatewayIntent, optgatewayAvailability } from '../optgatewayPayments.js';
-import { withdrawalPolicy, collectionTarget, countryOnline } from '../paymentNetwork.js';
+import { withdrawalPolicy, collectionTarget, countryOnline, RDC_COUNTRY } from '../paymentNetwork.js';
 import { MOBILE_MONEY_COUNTRIES, onlineCountry, parseMobileMoneyPhone } from '../countries.js';
 import { familyPaymentQuote, feeOperatorsFor } from '../monerailsFees.js';
 import { createReceiptVerificationToken } from '../receiptVerification.js';
@@ -1784,7 +1784,8 @@ router.get('/payment-operators', asyncHandler(async (req, res) => {
   res.json({
     country, currency,
     onlineCollection: settingsOf(schoolId).onlineCollection && tenantFeatureEnabled(schoolId, 'paiements_famille_en_ligne'),
-    operators: feeOperatorsFor(country, currency),
+    // RDC : pas d'opérateurs Monerails (paiement par OPT Gateway, voir /optgateway-availability).
+    operators: country === RDC_COUNTRY ? [] : feeOperatorsFor(country, currency),
     phoneCountries: MOBILE_MONEY_COUNTRIES.map(({ code, name, currency: localCurrency, dial }) => ({
       code, name, currency: localCurrency, dial,
     })),
@@ -1816,6 +1817,7 @@ router.get('/family/payment-quote', asyncHandler(async (req, res) => {
   if (!balance || invoice.status === 'annulee' || amountMinor > balance) throw badRequest('Le montant dépasse le solde de la facture.');
   const tenant = get('SELECT * FROM tenants WHERE id = ?', schoolId);
   const country = String(tenant?.country_code ?? '').toUpperCase();
+  if (country === RDC_COUNTRY) throw badRequest('Pour la RDC, les encaissements en ligne passent par OPT Gateway : utilisez le paiement OPT Gateway.');
   const quote = familyPaymentQuote({ principalMinor: amountMinor, country, currency: invoice.currency, operator });
   if (!quote) throw badRequest(`Aucun tarif Monerails vérifié pour ${country || 'ce pays'} / ${operator || 'cet opérateur'}. Le paiement en ligne reste indisponible jusqu’à confirmation du barème.`);
   res.json({ quote });
@@ -1844,6 +1846,7 @@ router.post('/invoices/:id/checkout-session', asyncHandler(async (req, res) => {
   // Route Mobile Money : l'opérateur est obligatoire.
   const target = collectionTarget(tenant, { method: 'mobile_money' });
   if (!target.ok) throw badRequest(target.reason);
+  if (target.provider.adapter !== 'monerails') throw badRequest('Pour la RDC, les encaissements en ligne passent par OPT Gateway : utilisez le paiement OPT Gateway.');
   const provider = target.provider.adapter;
   const providerConfig = providerPublic(provider);
   if (!providerConfig?.configured) throw badRequest('La clé API Monerails n’est pas configurée.');
@@ -2008,6 +2011,7 @@ router.post('/invoices/:id/checkout', asyncHandler(async (req, res) => {
   if (!onlineCountry(tenant?.country_code)) throw badRequest('Le pays de l’établissement doit être renseigné avant le paiement en ligne.');
   const target = collectionTarget(tenant);
   if (!target.ok) throw badRequest(target.reason);
+  if (target.provider.adapter !== 'monerails') throw badRequest('Pour la RDC, les encaissements en ligne passent par OPT Gateway : utilisez le paiement OPT Gateway.');
   const phone = parseMobileMoneyPhone(data.msisdn, target.country);
   if (!phone) throw badRequest(target.country === 'CG'
     ? 'Numéro Mobile Money invalide. Au Congo-Brazzaville, conservez le 0 national après +242 (par exemple +242 06 …).'
@@ -2127,7 +2131,7 @@ router.post('/momo/intents', asyncHandler(async (req, res) => {
   if (!countryOnline(tenant?.country_code)) throw badRequest(target.reason);
   if (providerConfig?.configured) {
     if (!target.ok) throw badRequest(target.reason);
-    if (target.provider.adapter !== data.provider) throw badRequest('Monerails est le seul prestataire en ligne autorisé.');
+    if (target.provider.adapter !== data.provider) throw badRequest(target.provider.adapter === 'optgateway' ? 'Pour la RDC, les encaissements en ligne passent par OPT Gateway : utilisez le paiement OPT Gateway.' : 'Monerails est le seul prestataire en ligne autorisé.');
     if (!providerConfig.webhook) throw badRequest('Le secret complet du webhook signé (whsec_…) doit être configuré avant le paiement.');
   } else if (process.env.NODE_ENV === 'production') {
     throw badRequest('La clé API Monerails est absente : aucun paiement réel ne peut être créé.');

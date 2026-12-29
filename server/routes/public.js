@@ -646,6 +646,7 @@ function onlinePaymentOf(admission) {
   if (!enabled) return { available: false, reason: "L'établissement n'a pas activé le paiement en ligne." };
   const target = collectionTarget(tenant);
   if (!target.ok) return { available: false, reason: target.reason };
+  if (target.provider.adapter !== 'monerails') return { available: false, reason: 'Pour la RDC, les encaissements en ligne passent par OPT Gateway : utilisez le paiement OPT Gateway.' };
   const currency = String(tenant.currency ?? 'XAF').toUpperCase();
   const operators = feeOperatorsFor(tenant.country_code, currency);
   if (!operators.length) return {

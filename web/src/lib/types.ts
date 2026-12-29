@@ -833,7 +833,7 @@ export interface BillingResponse {
   tenant: TenantSummary | null;
   access: AccessState;
   paymentControls?: { subscriptionOnline: boolean };
-  optgatewayCard?: { currencies: string[]; prices: Record<string, Partial<Record<'USD' | 'CDF', number | null>>> } | null;
+  optgatewayCard?: { currencies: string[]; methods: { card: boolean; mobile_money: boolean }; prices: Record<string, Partial<Record<'USD' | 'CDF', number | null>>> } | null;
   currentSubscription?: {
     planId: string | null;
     planName: string;

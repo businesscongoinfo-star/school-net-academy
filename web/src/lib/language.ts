@@ -651,6 +651,12 @@ const strings: Translations = {
   "Confirmer le mot de passe": ["Confirm password", "Thibitisha nenosiri", "تأكيد كلمة المرور"],
 
   'Retour au site': ['Back to website', 'Rudi kwenye tovuti', 'العودة إلى الموقع'],
+  'Mobile Money · OPT Gateway': ['Mobile Money · OPT Gateway', 'Mobile Money · OPT Gateway', 'Mobile Money · OPT Gateway'],
+  'Choisissez le moyen de paiement pour chaque facture. Le solde n’est modifié qu’après confirmation par OPT Gateway.': ['Choose the payment method for each invoice. The balance changes only after OPT Gateway confirms payment.', 'Chagua njia ya malipo kwa kila ankara. Salio linabadilika tu baada ya OPT Gateway kuthibitisha malipo.', 'اختر وسيلة الدفع لكل فاتورة. لا يتغير الرصيد إلا بعد تأكيد الدفع من OPT Gateway.'],
+  'Paiement sécurisé': ['Secure payment', 'Malipo salama', 'دفع آمن'],
+  'Propulsé par OPT Gateway': ['Powered by OPT Gateway', 'Inaendeshwa na OPT Gateway', 'مدعوم من OPT Gateway'],
+  'Vos factures en attente apparaîtront ici.': ['Your pending invoices will appear here.', 'Ankara zako zinazosubiri zitaonekana hapa.', 'ستظهر فواتيرك المعلقة هنا.'],
+  'Le montant est encaissé en francs congolais ({value1}). Vous recevrez une demande de confirmation sur votre téléphone ; l’abonnement s’active après validation.': ['The amount is charged in Congolese francs ({value1}). You will receive a confirmation request on your phone; the subscription activates once you approve it.', 'Kiasi kitatozwa kwa faranga za Kongo ({value1}). Utapokea ombi la uthibitisho kwenye simu yako; usajili utaanza ukilithibitisha.', 'سيُحصَّل المبلغ بالفرنك الكونغولي ({value1}). ستتلقى طلب تأكيد على هاتفك؛ ويُفعّل الاشتراك بعد موافقتك.'],
   'Carte bancaire · OPT Gateway': ['Bank card · OPT Gateway', 'Kadi ya benki · OPT Gateway', 'بطاقة بنكية · OPT Gateway'],
   'Choisissez la devise de votre carte. Vous êtes redirigé vers la page de paiement sécurisée OPT Gateway ; l\'abonnement s\'active après confirmation du prestataire.': ['Choose the currency of your card. You are redirected to the secure OPT Gateway payment page; your subscription activates once the provider confirms payment.', 'Chagua sarafu ya kadi yako. Utaelekezwa kwenye ukurasa salama wa malipo wa OPT Gateway; usajili utaanza mara mtoa huduma atakapothibitisha malipo.', 'اختر عملة بطاقتك. ستنتقل إلى صفحة دفع OPT Gateway الآمنة؛ ويُفعّل الاشتراك بعد تأكيد مزود الخدمة للدفع.'],
   'Espace personnel': ['Your account', 'Akaunti yako', 'حسابك'],
@@ -916,6 +922,12 @@ const strings: Translations = {
   'Se déconnecter': ['Sign out', 'Toka', 'تسجيل الخروج'], 'Rechercher': ['Search', 'Tafuta', 'بحث'],
 };
 const portuguese: Record<string, string> = {
+  'Mobile Money · OPT Gateway': 'Mobile Money · OPT Gateway',
+  'Choisissez le moyen de paiement pour chaque facture. Le solde n’est modifié qu’après confirmation par OPT Gateway.': 'Escolha a forma de pagamento para cada fatura. O saldo só muda após a confirmação do pagamento pela OPT Gateway.',
+  'Paiement sécurisé': 'Pagamento seguro',
+  'Propulsé par OPT Gateway': 'Alimentado por OPT Gateway',
+  'Vos factures en attente apparaîtront ici.': 'As suas faturas pendentes aparecerão aqui.',
+  'Le montant est encaissé en francs congolais ({value1}). Vous recevrez une demande de confirmation sur votre téléphone ; l’abonnement s’active après validation.': 'O montante será cobrado em francos congoleses ({value1}). Receberá um pedido de confirmação no seu telefone; a subscrição é ativada após a validação.',
   'Carte bancaire · OPT Gateway': 'Cartão bancário · OPT Gateway',
   'Choisissez la devise de votre carte. Vous êtes redirigé vers la page de paiement sécurisée OPT Gateway ; l\'abonnement s\'active après confirmation du prestataire.': 'Escolha a moeda do seu cartão. Será encaminhado para a página segura de pagamento da OPT Gateway; a subscrição é ativada após a confirmação do prestador.',
   "Votre espace de travail": "O seu espaço de trabalho",

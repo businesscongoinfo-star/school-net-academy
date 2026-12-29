@@ -62,7 +62,7 @@ export async function startSchoolCheckout({
   const target = collectionTarget(tenant, { method: operator ? 'mobile_money' : null });
   if (!target.ok) return { ok: false, error: target.reason };
   if (target.provider.adapter !== 'monerails') {
-    return { ok: false, error: 'Monerails est l’unique prestataire autorisé pour un paiement en ligne.' };
+    return { ok: false, error: 'Pour la RDC, les encaissements en ligne passent par OPT Gateway : utilisez le paiement OPT Gateway.' };
   }
   const config = monerailsConfig();
   if (!config.apiKey) return { ok: false, error: "Le paiement en ligne n'est pas configuré (clé Monerails absente)." };
