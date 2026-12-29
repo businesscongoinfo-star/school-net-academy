@@ -38,6 +38,7 @@ insertTenant('tnt_sub_cd2', 'CD', 'USD');
 insertTenant('tnt_sub_cg', 'CG', 'XAF');
 insertTenant('tnt_sub_stale', 'CD', 'USD');
 insertTenant('tnt_sub_race', 'CD', 'USD');
+insertTenant('tnt_sub_timeout', 'CD', 'USD');
 
 // Paiements simulés : identifiant pay_<référence>, statut piloté par le test.
 let paymentState = { status: 'pending' };
@@ -373,6 +374,36 @@ await step('course : paiement réussi pendant une nouvelle tentative → refus, 
   assert.match(again.error, /vient d’être activé/);
   assert.equal(all("SELECT id FROM payment_intents WHERE school_id = 'tnt_sub_race'").length, countBefore);
   assert.equal(subsOf('tnt_sub_race').length, 1, 'un seul abonnement');
+});
+
+await step('délai dépassé sans confirmation d’OPT : demande fermée, nouvelle demande acceptée', async () => {
+  paymentState = { status: 'pending' };
+  const first = await sub.startOptgatewaySubscriptionCheckout({
+    tenant: tenantRow('tnt_sub_timeout'), plan: 'essentiel', currency: 'USD', returnUrlFor,
+  });
+  assert.equal(first.ok, true, first.error);
+  const blocked = await sub.startOptgatewaySubscriptionCheckout({
+    tenant: tenantRow('tnt_sub_timeout'), plan: 'essentiel', currency: 'USD', returnUrlFor,
+  });
+  assert.equal(blocked.status, 409, 'avant le délai : toujours bloquée');
+  run('UPDATE payment_intents SET created_at = ? WHERE reference = ?',
+    new Date(Date.now() - 2 * 3600 * 1000).toISOString(), first.reference);
+  const retry = await sub.startOptgatewaySubscriptionCheckout({
+    tenant: tenantRow('tnt_sub_timeout'), plan: 'essentiel', currency: 'USD', returnUrlFor,
+  });
+  assert.equal(retry.ok, true, retry.error);
+  const closed = intentRow(first.reference);
+  assert.equal(closed.status, 'echec');
+  assert.equal(JSON.parse(closed.payload).failure.code, 'delai_depasse');
+});
+
+await step('paiement confirmé par OPT après fermeture : encore activé (rien n’est perdu)', async () => {
+  paymentState = { status: 'succeeded' };
+  const before = subsOf('tnt_sub_timeout').length;
+  const first = all("SELECT reference FROM payment_intents WHERE school_id = 'tnt_sub_timeout' ORDER BY created_at LIMIT 1")[0];
+  const outcome = await sub.reconcileSubscription(first.reference);
+  assert.equal(outcome.state, 'paye');
+  assert.equal(subsOf('tnt_sub_timeout').length, before + 1);
 });
 
 console.log(`\n${passed} vérification(s) réussie(s)${process.exitCode ? ' — ÉCHEC' : ''}`);
