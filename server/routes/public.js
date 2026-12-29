@@ -27,6 +27,7 @@ import {
   convertMajor, newOptReference, optgatewayCollectionOptions, refreshOptgatewayIntent, startOptgatewayCollection,
 } from '../optgatewayPayments.js';
 import { failAdmissionOptgatewayPayment, openAdmissionOptgatewayPayment } from '../admissionOptgateway.js';
+import { cdfPerUsdRate } from '../fxRate.js';
 import { feeOperatorsFor, familyPaymentQuote } from '../monerailsFees.js';
 import { parseBody, asyncHandler, badRequest, notFound, conflict, makeReference } from '../helpers.js';
 import { accessState } from '../platform.js';
@@ -657,11 +658,14 @@ function onlinePaymentOf(admission) {
     const rdcCurrency = String(tenant.currency ?? 'CDF').toUpperCase();
     if (!optgateway.available) return { available: false, rdc: true, reason: 'Pour la RDC, les encaissements en ligne passent par OPT Gateway : la passerelle doit être activée et configurée.' };
     const fee = Number(admission.test_fee ?? 0);
+    // Le prix USD n'existe que si la plateforme a fixé le taux CDF/USD.
+    const rate = cdfPerUsdRate();
     return {
       available: true, rdc: true, provider: 'OPT Gateway', currency: rdcCurrency, operators: [],
       optgateway: {
         card: optgateway.card, mobileMoney: optgateway.mobileMoney,
-        prices: { CDF: fee, USD: convertMajor(fee, rdcCurrency, 'USD') },
+        prices: { CDF: fee, USD: rate ? convertMajor(fee, rdcCurrency, 'USD') : null },
+        rate: rate ? { cdfPerUsd: rate.cdfPerUsd, setAt: rate.setAt } : null,
       },
     };
   }

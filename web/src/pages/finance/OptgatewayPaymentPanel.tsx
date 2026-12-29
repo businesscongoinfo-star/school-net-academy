@@ -16,7 +16,8 @@ import type { Invoice } from './types';
  * le paiement chez OPT Gateway. Le solde n'est mis à jour que côté serveur.
  */
 
-type Availability = { available: boolean; methods: { mobile_money?: boolean; card?: boolean } };
+type Availability = { available: boolean; methods: { mobile_money?: boolean; card?: boolean };
+  rate?: { cdfPerUsd: number; setAt: string | null } | null };
 type OptStart = { intent: { reference: string; status: string; method: string;
   nextAction: { type: string; url: string | null } | null } };
 type OptStatus = { intent: { reference: string; status: string; providerStatus?: string | null } };
@@ -174,7 +175,8 @@ export function OptgatewayPaymentPanel({ invoice }: { invoice: Invoice | null })
             {cardAllowed && <option value="card">{__snaT('Carte bancaire')}</option>}
           </Select>
         </Field>
-        <Field label={`${__snaT('Montant')} (${currency})`} hint={`${__snaT('Solde disponible')} : ${formatNumber(balanceMajor)} ${currency}.`}>
+        <Field label={`${__snaT('Montant')} (${currency})`} hint={`${__snaT('Solde disponible')} : ${formatNumber(balanceMajor)} ${currency}.${
+          currency === 'CDF' && availability.data?.rate ? ` ≈ ${formatNumber(Math.round((balanceMajor / availability.data.rate.cdfPerUsd) * 100) / 100)} USD (1 USD = ${formatNumber(availability.data.rate.cdfPerUsd)} CDF)` : ''}`}>
           <Input type="number" min="0" step={1 / factor} max={balanceMajor} value={amount}
             aria-label={`${__snaT('Montant')} ${currency}`} disabled={Boolean(pending)}
             onChange={(event) => setAmount(event.target.value)} />

@@ -10,14 +10,15 @@ import { Badge, Button, Card, EmptyState, Field, Input, PageHeader, Select, Stat
 import { ReceiptDocument, type ReceiptDocumentData } from '../components/ReceiptDocument';
 
 /** Achat d'un document en RDC : OPT Gateway (carte USD ou CDF, mobile money CDF). */
-type OptgatewayQuote = { options: { card: boolean; mobileMoney: boolean }; prices: { USD: number; CDF: number } };
+type OptgatewayQuote = { options: { card: boolean; mobileMoney: boolean; usd: boolean };
+  prices: { USD: number | null; CDF: number }; rate: { cdfPerUsd: number; setAt: string | null } | null };
 
 function OptgatewayBuy({ resourceId, studentId, isParent, onChanged }: {
   resourceId: string; studentId: string; isParent: boolean; onChanged: () => void;
 }) {
   const __snaLanguage = useLanguage();
   const t = (text: string) => translate(__snaLanguage, text);
-  const [method, setMethod] = useState<'card_usd' | 'card_cdf' | 'mobile_money'>('card_usd');
+  const [chosen, setMethod] = useState<'card_usd' | 'card_cdf' | 'mobile_money'>('card_usd');
   const [phone, setPhone] = useState('');
   const [reference, setReference] = useState<string | null>(null);
   const [message, setMessage] = useState<string | null>(null);
@@ -29,7 +30,9 @@ function OptgatewayBuy({ resourceId, studentId, isParent, onChanged }: {
     queryFn: () => get<OptgatewayQuote>(`/resource-shop/resources/${encodeURIComponent(resourceId)}/optgateway-quote?${new URLSearchParams(isParent ? { studentId } : {})}`),
   });
   const options = quote.data?.options;
-  const price = method === 'card_usd' ? quote.data?.prices.USD : quote.data?.prices.CDF;
+  // Sans taux plateforme, le paiement USD n'est pas proposé : on reste en carte CDF.
+  const method = chosen === 'card_usd' && options && !options.usd ? 'card_cdf' : chosen;
+  const price = method === 'card_usd' ? quote.data?.prices.USD ?? undefined : quote.data?.prices.CDF;
   const priceLabel = method === 'card_usd' ? 'USD' : 'CDF';
 
   const pay = useMutation({
@@ -82,7 +85,7 @@ function OptgatewayBuy({ resourceId, studentId, isParent, onChanged }: {
         <div className="row gap-8 wrap">
           <Field label={t('Mode de paiement')}>
             <Select value={method} disabled={Boolean(reference)} onChange={(event) => setMethod(event.target.value as typeof method)}>
-              {options.card && <option value="card_usd">{t('Carte bancaire · USD')}</option>}
+              {options.card && options.usd && <option value="card_usd">{t('Carte bancaire · USD')}</option>}
               {options.card && <option value="card_cdf">{t('Carte bancaire · CDF')}</option>}
               {options.mobileMoney && <option value="mobile_money">{t('Mobile Money · CDF')}</option>}
             </Select>
@@ -92,6 +95,7 @@ function OptgatewayBuy({ resourceId, studentId, isParent, onChanged }: {
           </Field>}
         </div>
         {price !== undefined && <p className="small"><span>{t('Prix du document')} : </span><strong>{formatNumber(price)} {priceLabel}</strong></p>}
+        {quote.data?.rate && <p className="tiny muted">{`${t('Taux de la plateforme')} : 1 USD = ${formatNumber(quote.data.rate.cdfPerUsd)} CDF`}</p>}
         <p className="tiny muted">{t('Le document reste verrouillé jusqu’à la confirmation d’OPT Gateway.')}</p>
         {!reference && <Button variant="primary" icon={ShoppingBag} loading={pay.isPending} disabled={!canPay}
           onClick={() => pay.mutate()}>{t('Payer avec OPT Gateway')}</Button>}

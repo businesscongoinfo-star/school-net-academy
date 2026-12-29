@@ -35,6 +35,7 @@ import {
 import { pendingWithdrawals, publicWithdrawal, decideWithdrawal } from '../wallet.js';
 import { syncAuthUser, deleteAuthUser, supabaseStatus, logEvent } from '../supabase.js';
 import { persistenceStatus, persistNow, restorePublishedSnapshot } from '../persist.js';
+import { cdfPerUsdRate, setCdfPerUsdRate } from '../fxRate.js';
 import { recordAudit, listAudit } from '../audit.js';
 import { runSubscriptionReminders } from '../subscriptionReminders.js';
 import { runAutomaticDunningJob } from '../financeDunning.js';
@@ -2412,6 +2413,7 @@ router.get('/payment-network', requirePlatform('manager', 'finance', 'support'),
     adapters: ADAPTERS,
     methods: ['mobile_money', 'card'],
     withdrawal: withdrawalPolicy(),
+    fxRate: cdfPerUsdRate(),
   });
 }));
 
@@ -2473,6 +2475,15 @@ router.put('/payment-network/country', requirePlatform('owner', 'manager'), asyn
     },
   });
   res.json({ country });
+}));
+
+/** Taux CDF pour 1 USD (RDC) : affichage des montants en USD et calcul du paiement en USD. */
+router.put('/payment-network/fx-rate', requirePlatform('owner', 'manager', 'finance'), asyncHandler(async (req, res) => {
+  const data = parseBody(z.object({ cdfPerUsd: z.coerce.number().min(100).max(10000) }), req.body);
+  const before = cdfPerUsdRate();
+  const after = setCdfPerUsdRate({ rate: data.cdfPerUsd, userId: req.user?.id ?? null });
+  recordAudit({ req, action: 'plateforme.taux_cdf_usd', entity: 'payment_network', before, after });
+  res.json({ fxRate: after });
 }));
 
 /** Politique de retrait : pourcentage de frais et montant minimum. */

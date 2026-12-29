@@ -115,6 +115,28 @@ async function startPurchase(method, currency, phone = null, resourceId = RES) {
   return { id, reference, started, amountMinor, currency: target };
 }
 
+/* ----------------------------- Taux CDF/USD ----------------------------- */
+
+const fx = await import('../server/fxRate.js');
+await step('taux : sans taux plateforme, le paiement USD est refusé (409)', async () => {
+  assert.equal(fx.cdfPerUsdRate(), null);
+  let status = null;
+  try { opt.convertMajor(15000, 'CDF', 'USD'); } catch (error) { status = error.status; }
+  assert.equal(status, 409);
+});
+await step('taux : valeur hors bornes refusée', async () => {
+  assert.throws(() => fx.setCdfPerUsdRate({ rate: 50 }), /Taux invalide/);
+  assert.throws(() => fx.setCdfPerUsdRate({ rate: 'abc' }), /Taux invalide/);
+});
+await step('taux : 2 800 CDF pour 1 USD, daté, conversion dans les deux sens', async () => {
+  const saved = fx.setCdfPerUsdRate({ rate: 2800, userId: 'usr_test_fx' });
+  assert.equal(saved.cdfPerUsd, 2800);
+  assert.equal(saved.setBy, 'usr_test_fx');
+  assert.ok(saved.setAt);
+  assert.equal(opt.convertMajor(15000, 'CDF', 'USD'), 5.36);
+  assert.equal(opt.convertMajor(10, 'USD', 'CDF'), 28000);
+});
+
 /* ----------------------------- Boutique ----------------------------- */
 
 let card;
@@ -369,6 +391,23 @@ await step('HTTP : /resume refusé pour un achat OPT (pas d’appel Monerails)',
     method: 'POST', headers: { Cookie: buyerCookie, 'Content-Type': 'application/json' }, body: '{}',
   });
   assert.equal(response.status, 409);
+});
+
+await step('HTTP : fiche d’admission → prix USD à partir du taux plateforme', async () => {
+  const r = await httpJson('GET', '/tok_sa_http');
+  assert.equal(r.status, 200, JSON.stringify(r.body).slice(0, 200));
+  // La fiche publique ne porte le prix USD que si le taux existe ; ici le taux est fixé.
+  const online = r.body.dossier?.onlinePayment;
+  assert.equal(online?.optgateway?.prices?.USD, 5.36, JSON.stringify(r.body).slice(0, 300));
+  assert.equal(online?.optgateway?.rate?.cdfPerUsd, 2800);
+});
+
+await step('HTTP : modification du taux réservée à la plateforme (sans session → refus)', async () => {
+  const response = await realFetch(`http://127.0.0.1:${server.address().port}/api/platform/payment-network/fx-rate`, {
+    method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ cdfPerUsd: 3000 }),
+  });
+  assert.equal(response.status >= 400 && response.status < 500, true, `statut ${response.status}`);
+  assert.equal(fx.cdfPerUsdRate().cdfPerUsd, 2800);
 });
 
 await step('HTTP : boutique RDC protégée (sans session → refus, pas 200)', async () => {

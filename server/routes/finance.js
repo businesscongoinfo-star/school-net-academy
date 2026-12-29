@@ -26,6 +26,7 @@ import {
 } from '../momo.js';
 import { walletOf, requestWithdrawal, publicWithdrawal, syncMonerailsPayout } from '../wallet.js';
 import { startOptgatewayInvoicePayment, refreshOptgatewayIntent, optgatewayAvailability } from '../optgatewayPayments.js';
+import { cdfPerUsdRate } from '../fxRate.js';
 import { withdrawalPolicy, collectionTarget, countryOnline, RDC_COUNTRY } from '../paymentNetwork.js';
 import { MOBILE_MONEY_COUNTRIES, onlineCountry, parseMobileMoneyPhone } from '../countries.js';
 import { familyPaymentQuote, feeOperatorsFor } from '../monerailsFees.js';
@@ -1936,7 +1937,10 @@ router.get('/optgateway-availability', asyncHandler(async (req, res) => {
   const open = Boolean(settingsOf(schoolId).onlineCollection)
     && tenantFeatureEnabled(schoolId, 'paiements_famille_en_ligne') && Boolean(onlineCountry(tenant?.country_code));
   const availability = optgatewayAvailability(tenant);
-  res.json({ available: open && availability.available, methods: open ? availability.methods : {} });
+  // Taux CDF/USD de la plateforme (affichage des montants en USD pour les familles).
+  const rate = cdfPerUsdRate();
+  res.json({ available: open && availability.available, methods: open ? availability.methods : {},
+    rate: rate ? { cdfPerUsd: rate.cdfPerUsd, setAt: rate.setAt } : null });
 }));
 
 // Compatibilité : collecte Mobile Money directe pour les demandes existantes,

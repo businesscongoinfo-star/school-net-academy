@@ -14,6 +14,7 @@ import { activateFromIntent } from './subscriptions.js';
 import { fromMinor, toMinor } from './money.js';
 import { countryOnline, gatewayCredentials, optgatewayUsable } from './paymentNetwork.js';
 import { convert, FX_RATES } from './platform.js';
+import { cdfPerUsdRate } from './fxRate.js';
 import { confirmResourcePurchase, failResourcePurchase, RESOURCE_PURCHASE_KIND } from './resourceShop.js';
 import { confirmAdmissionOptgateway, failAdmissionOptgatewayPayment } from './admissionOptgateway.js';
 import {
@@ -65,13 +66,21 @@ export function safeOptgatewayUrl(value) {
 }
 
 /**
- * Montant converti entre devises au taux indicatif de la plateforme (même base FCFA).
- * Sert à afficher le prix en USD pour la RDC ; le montant encaissé est celui de la devise choisie.
+ * Montant converti entre devises. Entre CDF et USD, c'est le taux saisi par le
+ * super-administrateur qui fait foi (voir fxRate.js) ; sans taux, la conversion est refusée.
+ * Les autres couples gardent le taux indicatif de la plateforme (base FCFA).
  */
 export function convertMajor(amountMajor, fromCurrency, toCurrency) {
   const from = String(fromCurrency).toUpperCase();
   const to = String(toCurrency).toUpperCase();
   if (from === to) return Number(amountMajor);
+  if ((from === 'CDF' && to === 'USD') || (from === 'USD' && to === 'CDF')) {
+    const rate = cdfPerUsdRate();
+    if (!rate) throw fail('Le taux CDF/USD n’est pas fixé par la plateforme : le paiement en USD est indisponible.', 409);
+    return from === 'CDF'
+      ? Math.round((Number(amountMajor) / rate.cdfPerUsd) * 100) / 100
+      : Math.round(Number(amountMajor) * rate.cdfPerUsd);
+  }
   const fcfa = Number(amountMajor) / Number(FX_RATES[from]);
   return convert(fcfa, to);
 }
