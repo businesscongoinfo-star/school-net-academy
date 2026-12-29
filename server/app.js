@@ -345,6 +345,21 @@ app.use((req, res, next) => {
  * avant réponse). Montée avant les routeurs : toute requête POST/PUT/PATCH/DELETE
  * qui touche /api est sérialisée avec les autres instances.
  */
+/**
+ * Adresse de webhook demandée à OPT Gateway : `/webhook_optgateway.php`.
+ * Elle est réécrite vers le gestionnaire signé `/api/webhooks/optgateway`
+ * (même vérification de signature). Seul POST est accepté : jamais une page HTML 200.
+ */
+app.all('/webhook_optgateway.php', (req, res, next) => {
+  if (req.method !== 'POST') {
+    res.set('Allow', 'POST');
+    return res.status(405).json({ error: 'methode_non_autorisee' });
+  }
+  const query = req.url.indexOf('?');
+  req.url = '/api/webhooks/optgateway' + (query === -1 ? '' : req.url.slice(query));
+  next();
+});
+
 app.use(writeGuard());
 // Les alertes métier partent à la fin de la réponse, après la barrière de persistance.
 app.use(businessMovementMiddleware);
