@@ -651,6 +651,8 @@ const strings: Translations = {
   "Confirmer le mot de passe": ["Confirm password", "Thibitisha nenosiri", "تأكيد كلمة المرور"],
 
   'Retour au site': ['Back to website', 'Rudi kwenye tovuti', 'العودة إلى الموقع'],
+  'Carte bancaire · OPT Gateway': ['Bank card · OPT Gateway', 'Kadi ya benki · OPT Gateway', 'بطاقة بنكية · OPT Gateway'],
+  'Choisissez la devise de votre carte. Vous êtes redirigé vers la page de paiement sécurisée OPT Gateway ; l\'abonnement s\'active après confirmation du prestataire.': ['Choose the currency of your card. You are redirected to the secure OPT Gateway payment page; your subscription activates once the provider confirms payment.', 'Chagua sarafu ya kadi yako. Utaelekezwa kwenye ukurasa salama wa malipo wa OPT Gateway; usajili utaanza mara mtoa huduma atakapothibitisha malipo.', 'اختر عملة بطاقتك. ستنتقل إلى صفحة دفع OPT Gateway الآمنة؛ ويُفعّل الاشتراك بعد تأكيد مزود الخدمة للدفع.'],
   'Espace personnel': ['Your account', 'Akaunti yako', 'حسابك'],
   'Connexion à votre espace': ['Sign in to your account', 'Ingia kwenye akaunti yako', 'تسجيل الدخول إلى حسابك'],
   'Heureux de vous retrouver ! Connectez-vous pour continuer.': ['Welcome back! Sign in to continue.', 'Karibu tena! Ingia ili kuendelea.', 'مرحباً بعودتك! سجّل الدخول للمتابعة.'],
@@ -914,6 +916,8 @@ const strings: Translations = {
   'Se déconnecter': ['Sign out', 'Toka', 'تسجيل الخروج'], 'Rechercher': ['Search', 'Tafuta', 'بحث'],
 };
 const portuguese: Record<string, string> = {
+  'Carte bancaire · OPT Gateway': 'Cartão bancário · OPT Gateway',
+  'Choisissez la devise de votre carte. Vous êtes redirigé vers la page de paiement sécurisée OPT Gateway ; l\'abonnement s\'active après confirmation du prestataire.': 'Escolha a moeda do seu cartão. Será encaminhado para a página segura de pagamento da OPT Gateway; a subscrição é ativada após a confirmação do prestador.',
   "Votre espace de travail": "O seu espaço de trabalho",
   "Impossible de charger les indicateurs. Actualisez la page.": "Não foi possível carregar os indicadores. Atualize a página.",
   "Actions de votre métier": "Ações da sua função",

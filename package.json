@@ -88,7 +88,8 @@
     "check:national-exams": "node scripts/check-national-exams.mjs",
     "check:bulletin-ai": "node scripts/check-bulletin-ai.mjs && node scripts/check-report-headings.mjs",
     "check:payment-adapters": "node scripts/check-payment-adapters.mjs",
-    "check:optgateway-flow": "node scripts/check-optgateway-flow.mjs"
+    "check:optgateway-flow": "node scripts/check-optgateway-flow.mjs",
+    "check:optgateway-subscription": "node scripts/check-optgateway-subscription.mjs"
   },
   "engines": {
     "node": ">=22.5"
