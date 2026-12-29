@@ -320,7 +320,8 @@ export function ResourceShop({ embedded = false }: { embedded?: boolean }) {
   const context = useQuery({ queryKey: ['resource-shop', 'context'], queryFn: () => get<ShopContext>('/resource-shop/context') });
   const shopContext = context.data;
   // RDC : les achats passent par OPT Gateway (carte USD/CDF, mobile money CDF).
-  const rdc = Boolean(shopContext?.optgateway?.available);
+  // Pays de l'établissement, pas la disponibilité : une école RDC non prête ne doit pas basculer vers Monerails.
+  const rdc = shopContext?.country === 'CD';
   const levelsQuery = useQuery({ queryKey: ['resource-shop', 'levels'], queryFn: () => get<{ items: Level[] }>('/resource-shop/levels'), enabled: isAdmin });
   const levels = levelsQuery.data?.items ?? [];
   const students = shopContext?.students ?? [];
