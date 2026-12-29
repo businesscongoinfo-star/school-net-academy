@@ -467,6 +467,25 @@ function fromPublication(row) {
   };
 }
 
+/**
+ * Écriture courte sous verrou partagé : rechargement, écriture, publication, libération.
+ * Utilisée pour chaque étape de base de données de l'envoi, sans garder le verrou pendant les e-mails.
+ */
+async function shortStep(fn) {
+  const ctx = await beginWrite({ timeoutMs: 8_000 });
+  try {
+    if (ctx.durable && (!ctx.leased || ctx.reload?.error)) {
+      return { ok: false, error: 'Verrou partagé ou restauration indisponible.' };
+    }
+    const value = fn();
+    const saved = await ctx.commit();
+    if (!saved?.ok) return { ok: false, error: saved?.error ?? 'Publication impossible.' };
+    return { ok: true, value };
+  } finally {
+    ctx.release();
+  }
+}
+
 export async function runScheduledEducationNews({
   at = new Date(), fetcher = null, mailer = sendMail,
   subscribers = () => subscriberAudience('abonnes'), generator = generateEditorialCopy,
@@ -575,95 +594,108 @@ export async function runScheduledEducationNews({
       .filter(Boolean))];
     const results = { delivered: 0, queued: 0, failed: 0, recipients: 0 };
     const appUrl = publicAppUrl();
+    // Le verrou partagé est rendu ici : l'édition est publiée ; les envois ne doivent pas bloquer les écoles.
+    context.release();
 
     for (const email of uniqueRecipients) {
-      run(`INSERT OR IGNORE INTO platform_news_deliveries
-        (id, publication_id, email, status, created_at, updated_at)
-        VALUES (?, ?, ?, 'pending', ?, ?)`, uid('nwd'), publicationId, email, now(), now());
-      const delivery = get('SELECT * FROM platform_news_deliveries WHERE publication_id=? AND email=?', publicationId, email);
       const emailDigest = createHash('sha256').update(email).digest('hex');
       const idempotencyKey = `education-news:${publicationId}:${emailDigest}`;
 
-      if (delivery.status === 'envoi_en_cours') {
-        results.recipients += 1;
-        const outbox = get('SELECT id, status, error FROM email_outbox WHERE idempotency_key=?', idempotencyKey);
-        if (outbox?.status === 'envoye') {
-          run("UPDATE platform_news_deliveries SET status='envoye', outbox_id=?, error=NULL, updated_at=? WHERE id=?",
-            outbox.id, now(), delivery.id);
-          results.delivered += 1;
-        } else if (outbox?.status === 'echec') {
-          run("UPDATE platform_news_deliveries SET status='echec', outbox_id=?, error=?, updated_at=? WHERE id=?",
-            outbox.id, outbox.error, now(), delivery.id);
-          results.failed += 1;
-        } else if (outbox?.status === 'en_attente') {
-          run("UPDATE platform_news_deliveries SET status='en_attente', outbox_id=?, error=NULL, updated_at=? WHERE id=?",
-            outbox.id, now(), delivery.id);
-          results.queued += 1;
-        } else {
-          const error = 'Résultat de livraison incertain après une interruption; aucun nouvel envoi automatique n’est déclenché.';
-          run("UPDATE platform_news_deliveries SET status='echec', outbox_id=?, error=?, updated_at=? WHERE id=?",
-            outbox?.id ?? null, error, now(), delivery.id);
-          results.failed += 1;
+      // Décision et réservation de l'envoi sous verrou court : publiées avant tout envoi.
+      const reserved = await shortStep(() => {
+        run(`INSERT OR IGNORE INTO platform_news_deliveries
+          (id, publication_id, email, status, created_at, updated_at)
+          VALUES (?, ?, ?, 'pending', ?, ?)`, uid('nwd'), publicationId, email, now(), now());
+        const delivery = get('SELECT * FROM platform_news_deliveries WHERE publication_id=? AND email=?', publicationId, email);
+
+        if (delivery.status === 'envoi_en_cours') {
+          results.recipients += 1;
+          const outbox = get('SELECT id, status, error FROM email_outbox WHERE idempotency_key=?', idempotencyKey);
+          if (outbox?.status === 'envoye') {
+            run("UPDATE platform_news_deliveries SET status='envoye', outbox_id=?, error=NULL, updated_at=? WHERE id=?",
+              outbox.id, now(), delivery.id);
+            results.delivered += 1;
+          } else if (outbox?.status === 'echec') {
+            run("UPDATE platform_news_deliveries SET status='echec', outbox_id=?, error=?, updated_at=? WHERE id=?",
+              outbox.id, outbox.error, now(), delivery.id);
+            results.failed += 1;
+          } else if (outbox?.status === 'en_attente') {
+            run("UPDATE platform_news_deliveries SET status='en_attente', outbox_id=?, error=NULL, updated_at=? WHERE id=?",
+              outbox.id, now(), delivery.id);
+            results.queued += 1;
+          } else {
+            const error = 'Résultat de livraison incertain après une interruption; aucun nouvel envoi automatique n’est déclenché.';
+            run("UPDATE platform_news_deliveries SET status='echec', outbox_id=?, error=?, updated_at=? WHERE id=?",
+              outbox?.id ?? null, error, now(), delivery.id);
+            results.failed += 1;
+          }
+          return { send: false };
         }
-        continue;
-      }
-      if (delivery.status !== 'pending') {
-        if (delivery.status === 'skipped_unsubscribed') continue;
+        if (delivery.status !== 'pending') {
+          if (delivery.status === 'skipped_unsubscribed') return { send: false };
+          results.recipients += 1;
+          if (delivery.status === 'envoye') results.delivered += 1;
+          else if (delivery.status === 'en_attente') results.queued += 1;
+          else results.failed += 1;
+          return { send: false };
+        }
+
+        const stillConsented = get("SELECT id FROM newsletter_subscribers WHERE lower(email)=? AND status='actif'", email);
+        if (!stillConsented) {
+          run("UPDATE platform_news_deliveries SET status='skipped_unsubscribed', error='Désabonnement avant envoi.', updated_at=? WHERE id=?", now(), delivery.id);
+          return { send: false };
+        }
         results.recipients += 1;
-        if (delivery.status === 'envoye') results.delivered += 1;
-        else if (delivery.status === 'en_attente') results.queued += 1;
-        else results.failed += 1;
-        continue;
-      }
+        run("UPDATE platform_news_deliveries SET status='envoi_en_cours', updated_at=? WHERE id=?", now(), delivery.id);
+        return { send: true, delivery };
+      });
+      if (!reserved.ok) return { status: 'failed_persistence', slot, error: reserved.error ?? 'Réservation d’envoi impossible.' };
+      if (!reserved.value.send) continue;
+      const { delivery } = reserved.value;
 
-      const stillConsented = get("SELECT id FROM newsletter_subscribers WHERE lower(email)=? AND status='actif'", email);
-      if (!stillConsented) {
-        run("UPDATE platform_news_deliveries SET status='skipped_unsubscribed', error='Désabonnement avant envoi.', updated_at=? WHERE id=?", now(), delivery.id);
-        continue;
-      }
-      results.recipients += 1;
-
-      run("UPDATE platform_news_deliveries SET status='envoi_en_cours', updated_at=? WHERE id=?", now(), delivery.id);
-      saved = await context.commit();
-      if (!saved?.ok) {
-        return { status: 'failed_persistence', slot, error: saved?.error ?? 'Réservation d’envoi impossible.' };
-      }
-
+      // Envoi sans verrou partagé : les validations des écoles n'attendent pas les e-mails.
       const unsubscribeUrl = `${appUrl}/desabonnement?email=${encodeURIComponent(email)}`;
+      let deliveryStatus = 'echec';
+      let outboxId = null;
+      let errorText = null;
       try {
         const message = newsletterEmail({ subject: publication.copy.subject, body: publication.body, unsubscribeUrl });
         const sent = await mailer({
           to: email, kind: 'newsletter', idempotencyKey,
           ...message,
         });
-        const deliveryStatus = sent.status === 'envoye' ? 'envoye' : sent.status === 'en_attente' ? 'en_attente' : 'echec';
+        deliveryStatus = sent.status === 'envoye' ? 'envoye' : sent.status === 'en_attente' ? 'en_attente' : 'echec';
+        outboxId = sent.id ?? null;
+        errorText = sent.error ? String(sent.error).slice(0, 240) : null;
+      } catch (error) {
+        deliveryStatus = 'echec';
+        errorText = String(error?.message ?? error).slice(0, 240);
+      }
+      const written = await shortStep(() => {
         run(`UPDATE platform_news_deliveries SET status=?, outbox_id=?, error=?, updated_at=? WHERE id=?`,
-          deliveryStatus, sent.id ?? null, sent.error ? String(sent.error).slice(0, 240) : null, now(), delivery.id);
+          deliveryStatus, outboxId, errorText, now(), delivery.id);
         if (deliveryStatus === 'envoye') results.delivered += 1;
         else if (deliveryStatus === 'en_attente') results.queued += 1;
         else results.failed += 1;
-      } catch (error) {
-        run(`UPDATE platform_news_deliveries SET status='echec', error=?, updated_at=? WHERE id=?`,
-          String(error?.message ?? error).slice(0, 240), now(), delivery.id);
-        results.failed += 1;
-      }
+      });
+      if (!written.ok) return { status: 'failed_persistence', slot, error: written.error ?? 'Résultat d’envoi impossible à enregistrer.' };
     }
 
     const publishedAt = now();
     const finalStatus = results.failed ? 'published_partial' : 'published';
-    run(`UPDATE newsletter_campaigns SET status='envoyee', recipients=?, sent_at=? WHERE id=?`,
-      results.recipients, publishedAt, publication.campaignId);
     const deliveryError = results.failed ? `${results.failed} destinataire(s) en échec ou au résultat incertain.` : null;
-    run(`UPDATE platform_news_publications SET status=?, recipients=?, published_at=?, error=? WHERE id=?`,
-      finalStatus, results.recipients, publishedAt, deliveryError, publicationId);
-
     const sourceUrls = publication.sourceLinks.map((source) => source.url).filter(Boolean);
-    if (sourceUrls.length) {
-      run(`UPDATE platform_news_items SET used_at=? WHERE source_url IN (${sourceUrls.map(() => '?').join(',')}) AND used_at IS NULL`,
-        publishedAt, ...sourceUrls);
-    }
-    saved = await context.commit();
-    if (!saved?.ok) return { status: 'failed_persistence', slot, error: saved?.error ?? 'Résultat d’envoi non confirmé.' };
+    const finalized = await shortStep(() => {
+      run(`UPDATE newsletter_campaigns SET status='envoyee', recipients=?, sent_at=? WHERE id=?`,
+        results.recipients, publishedAt, publication.campaignId);
+      run(`UPDATE platform_news_publications SET status=?, recipients=?, published_at=?, error=? WHERE id=?`,
+        finalStatus, results.recipients, publishedAt, deliveryError, publicationId);
+      if (sourceUrls.length) {
+        run(`UPDATE platform_news_items SET used_at=? WHERE source_url IN (${sourceUrls.map(() => '?').join(',')}) AND used_at IS NULL`,
+          publishedAt, ...sourceUrls);
+      }
+    });
+    if (!finalized.ok) return { status: 'failed_persistence', slot, error: finalized.error ?? 'Résultat d’envoi non confirmé.' };
     return {
       status: finalStatus, slot, publicationId, campaignId: publication.campaignId,
       ...results, fetched: fetchedCount, failedFeeds,

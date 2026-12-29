@@ -91,7 +91,8 @@
     "check:optgateway-flow": "node scripts/check-optgateway-flow.mjs",
     "check:optgateway-subscription": "node scripts/check-optgateway-subscription.mjs",
     "check:optgateway-shop-admission": "node scripts/check-optgateway-shop-admission.mjs",
-    "check:optgateway-webhook-url": "node scripts/check-optgateway-webhook-url.mjs"
+    "check:optgateway-webhook-url": "node scripts/check-optgateway-webhook-url.mjs",
+    "check:login-any-hour": "node scripts/check-login-any-hour.mjs"
   },
   "engines": {
     "node": ">=22.5"
