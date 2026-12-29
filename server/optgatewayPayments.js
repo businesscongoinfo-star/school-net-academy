@@ -7,9 +7,9 @@
  * - le webhook seul ne suffit pas : il est vérifié par signature, puis le paiement est relu ;
  * - les identifiants viennent de l'administration (passerelle), jamais du client.
  */
+import crypto from 'node:crypto';
 import { db, get, run, now, uid, all } from './db.js';
 import { confirmIntent } from './routes/finance.js';
-import { intentReference } from './momo.js';
 import { fromMinor } from './money.js';
 import { gatewayCredentials, optgatewayUsable } from './paymentNetwork.js';
 import {
@@ -30,6 +30,18 @@ function intentOf(reference, schoolId = null) {
     : get("SELECT * FROM payment_intents WHERE provider = 'optgateway' AND reference = ? AND school_id = ?", reference, schoolId);
 }
 
+/**
+ * Référence unique OPT-AAAA-XXXXXXXX. Aléatoire et vérifiée en base : le compteur
+ * Monerails (MOMO-…) ne voit pas ces références et produirait des doublons.
+ */
+function newOptReference() {
+  for (let attempt = 0; attempt < 5; attempt += 1) {
+    const reference = `OPT-${new Date().getFullYear()}-${crypto.randomBytes(4).toString('hex').toUpperCase()}`;
+    if (!get('SELECT id FROM payment_intents WHERE reference = ?', reference)) return reference;
+  }
+  throw fail('Référence de paiement indisponible, réessayez.', 503);
+}
+
 function payloadOf(intent) {
   try { return JSON.parse(intent.payload || '{}'); } catch { return {}; }
 }
@@ -39,7 +51,7 @@ function payloadOf(intent) {
  * du client (`wait_for_customer` pour le mobile money, `redirect` pour la carte).
  */
 export async function startOptgatewayInvoicePayment({
-  schoolId, tenant, invoice, amountMinor, method, phone = null, returnUrl = null, description = '',
+  schoolId, tenant, invoice, amountMinor, method, phone = null, returnUrlFor = null, description = '',
 }) {
   if (!CURRENCIES.has(String(invoice.currency ?? '').toUpperCase())) {
     throw fail('Devise non prise en charge par OPT Gateway (CDF ou USD).');
@@ -51,7 +63,8 @@ export async function startOptgatewayInvoicePayment({
   }
   const credentials = gatewayCredentials(gateway.id);
   const currency = String(invoice.currency).toUpperCase();
-  const reference = intentReference();
+  const reference = newOptReference();
+  const returnUrl = typeof returnUrlFor === 'function' ? returnUrlFor(reference) : null;
   const normalizedPhone = phone ? normalizePhone(phone) : null;
 
   let intentId;
@@ -147,6 +160,18 @@ export async function handleOptgatewayWebhook(rawBody, signatureHeader) {
 
   const result = await refreshOptgatewayIntent(intent);
   return { status: 200, body: { received: true, status: result.status } };
+}
+
+/**
+ * Disponibilité pour le parent : établissement ouvert au paiement en ligne et au moins
+ * une passerelle OPT Gateway prête pour le pays, par moyen.
+ */
+export function optgatewayAvailability(tenant) {
+  const methods = {};
+  for (const method of Object.keys(OPT_METHOD_LABELS)) {
+    methods[method] = optgatewayUsable(tenant?.country_code, method).length > 0;
+  }
+  return { available: Object.values(methods).some(Boolean), methods };
 }
 
 /** Intentions OPT Gateway d'une facture pour le parent (sans clé ni secret). */

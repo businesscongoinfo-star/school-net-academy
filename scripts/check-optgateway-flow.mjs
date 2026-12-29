@@ -65,7 +65,7 @@ globalThis.fetch = async (url, init = {}) => {
 let passed = 0;
 const step = async (name, fn) => {
   try { await fn(); passed += 1; console.log(`✔ ${name}`); }
-  catch (error) { console.log(`✘ ${name} — ${error.message}`); process.exitCode = 1; }
+  catch (error) { console.log(`✘ ${name} — ${error.message}`); console.log(error.stack.split('\n').slice(0,4).join(' | ')); process.exitCode = 1; }
 };
 const sign = (body, t = Math.floor(Date.now() / 1000), secret = SECRET) =>
   `t=${t},v1=${crypto.createHmac('sha256', secret).update(`${t}.${body}`).digest('hex')}`;
@@ -99,6 +99,7 @@ await step('mobile money : intention créée, moyen et numéro envoyés à OPT G
   assert.equal(post.body.method, 'mobile_money');
   assert.equal(post.body.amount, '150000');
   assert.equal(post.body.customer.phone, '+242061234567');
+  assert.ok(started.reference.startsWith('OPT-'), 'référence préfixée OPT-');
   const intent = intentRow(started.reference);
   assert.equal(intent.status, 'en_attente');
   assert.equal(intent.external_ref, 'pay_' + started.reference);
@@ -172,16 +173,18 @@ await step('carte en dollars : montant en centimes, libellé « Carte bancaire �
   paymentState = { status: 'requires_action', reference: null };
   const invoice = makeInvoice('inv_card', 'USD', 1250);
   await assert.rejects(opt.startOptgatewayInvoicePayment({ schoolId: SCHOOL, tenant, invoice,
-    amountMinor: 1250, method: 'card', returnUrl: 'http://pas-https' }), /HTTPS/);
+    amountMinor: 1250, method: 'card', returnUrlFor: () => 'http://pas-https' }), /HTTPS/);
   const cardIntent = await opt.startOptgatewayInvoicePayment({ schoolId: SCHOOL, tenant, invoice,
-    amountMinor: 1250, method: 'card', returnUrl: 'https://schoolnet.local.test/app/paiements?paiement=retour' })
+    amountMinor: 1250, method: 'card', returnUrlFor: (ref) => `https://schoolnet.local.test/app/paiements?paiement=reussi&ref=${encodeURIComponent(ref)}` })
     .catch((error) => ({ error }));
   if (cardIntent.error) throw cardIntent.error;
+  assert.notEqual(cardIntent.reference, started.reference, 'deux paiements n’ont jamais la même référence');
   const post = calls.filter((call) => call.method === 'POST').at(-1);
   assert.equal(post.body.amount, '12.50');
   assert.equal(post.body.currency, 'USD');
   assert.equal(post.body.method, 'card');
   assert.equal('customer' in post.body, false);
+  assert.ok(post.body.return_url.includes(`ref=${encodeURIComponent(cardIntent.reference)}`), 'retour de carte porte la référence');
   assert.equal(JSON.parse(intentRow(cardIntent.reference).payload).methodLabel, 'Carte bancaire');
   const body = eventFor('payment.succeeded', cardIntent.reference);
   paymentState = { status: 'succeeded', reference: cardIntent.reference, currency: 'USD' };
@@ -195,6 +198,14 @@ await step('carte en dollars : montant en centimes, libellé « Carte bancaire �
   assert.equal(invoiceRow('inv_card').paid_minor, 1250);
   const payment = get('SELECT * FROM payments WHERE invoice_id = ?', 'inv_card');
   assert.equal(payment.method, 'Carte bancaire');
+});
+
+await step('disponibilité : ouverte pour le Congo-Brazzaville (mobile money et carte)', async () => {
+  const availability = opt.optgatewayAvailability(tenant);
+  assert.equal(availability.available, true);
+  assert.equal(availability.methods.mobile_money, true);
+  assert.equal(availability.methods.card, true);
+  assert.equal(opt.optgatewayAvailability({ country_code: 'FR' }).available, false, 'pays sans passerelle : indisponible');
 });
 
 // Les identifiants ne sortent jamais : la vue des intentions n'expose ni clé ni secret.

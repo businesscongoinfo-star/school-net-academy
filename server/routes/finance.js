@@ -25,7 +25,7 @@ import {
   publicMonerailsCheckoutUrl,
 } from '../momo.js';
 import { walletOf, requestWithdrawal, publicWithdrawal, syncMonerailsPayout } from '../wallet.js';
-import { startOptgatewayInvoicePayment, refreshOptgatewayIntent } from '../optgatewayPayments.js';
+import { startOptgatewayInvoicePayment, refreshOptgatewayIntent, optgatewayAvailability } from '../optgatewayPayments.js';
 import { withdrawalPolicy, collectionTarget, countryOnline } from '../paymentNetwork.js';
 import { MOBILE_MONEY_COUNTRIES, onlineCountry, parseMobileMoneyPhone } from '../countries.js';
 import { familyPaymentQuote, feeOperatorsFor } from '../monerailsFees.js';
@@ -1925,6 +1925,17 @@ router.post('/invoices/:id/checkout-session', asyncHandler(async (req, res) => {
   } });
 }));
 
+// Disponibilité OPT Gateway pour le parent (affichage du panneau de paiement).
+router.get('/optgateway-availability', asyncHandler(async (req, res) => {
+  if (req.user.role !== 'parent') throw forbidden();
+  const schoolId = schoolOf(req);
+  const tenant = get('SELECT * FROM tenants WHERE id = ?', schoolId);
+  const open = Boolean(settingsOf(schoolId).onlineCollection)
+    && tenantFeatureEnabled(schoolId, 'paiements_famille_en_ligne') && Boolean(onlineCountry(tenant?.country_code));
+  const availability = optgatewayAvailability(tenant);
+  res.json({ available: open && availability.available, methods: open ? availability.methods : {} });
+}));
+
 // Compatibilité : collecte Mobile Money directe pour les demandes existantes,
 // avec approbation sur téléphone ou code OTP selon la réponse Monerails.
 // OPT Gateway (paiement direct) : mobile money ou carte, même contrôles que Monerails.
@@ -1953,7 +1964,7 @@ router.post('/invoices/:id/optgateway-payment', asyncHandler(async (req, res) =>
   const result = await startOptgatewayInvoicePayment({
     schoolId, tenant, invoice, amountMinor: data.amountMinor, method: data.method,
     phone: data.msisdn ?? null,
-    returnUrl: `${appUrl}/app/paiements?paiement=retour`,
+    returnUrlFor: (reference) => `${appUrl}/app/paiements?paiement=reussi&ref=${encodeURIComponent(reference)}`,
     description: `${invoice.reference} · frais scolaires`,
   });
   recordAudit({ req, action: 'paiement.optgateway_cree', entity: 'payment_intent', entityId: result.intentId,
