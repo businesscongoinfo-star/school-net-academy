@@ -8,6 +8,7 @@ import { getSetting, setSetting } from '../settings.js';
 import { notify, sendSms } from '../platform.js';
 import { emailTo } from '../notify.js';
 import { confirmIntent } from './finance.js';
+import { handleOptgatewayWebhook } from '../optgatewayPayments.js';
 import { syncMonerailsPayout } from '../wallet.js';
 import { recordAudit } from '../audit.js';
 import { activateFromIntent, noteIntentFailure, subscriptionPaymentMismatch } from '../subscriptions.js';
@@ -23,6 +24,29 @@ const router = Router();
  * toute lecture. On ne fait jamais confiance au contenu : la référence et la
  * session sont recoupées avec l'intention enregistrée côté serveur.
  */
+/**
+ * Webhook OPT Gateway — `POST /api/webhooks/optgateway`.
+ * Signature `OPTGateway-Signature` vérifiée avec le secret de la passerelle de
+ * l'intention ; le paiement est ensuite relu chez OPT Gateway avant toute confirmation.
+ */
+router.post(
+  '/optgateway',
+  raw({ type: '*/*', limit: '256kb' }),
+  async (req, res) => {
+    const rawBody = req.body instanceof Buffer ? req.body.toString('utf8') : '';
+    try {
+      const result = await handleOptgatewayWebhook(rawBody, req.headers['optgateway-signature']);
+      if (result.status === 401) {
+        recordAudit({ req, action: 'paiement.webhook_refuse', entity: 'payment_intent', after: { fournisseur: 'optgateway', motif: 'signature' } });
+      }
+      return res.status(result.status).json(result.body);
+    } catch (error) {
+      // Erreur côté fournisseur : 503 pour qu'OPT Gateway réessaie.
+      return res.status(error.status === 503 ? 503 : 500).json({ error: 'traitement_impossible' });
+    }
+  },
+);
+
 router.post(
   '/monerails',
   raw({ type: '*/*', limit: '256kb' }),

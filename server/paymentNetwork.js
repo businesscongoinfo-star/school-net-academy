@@ -34,8 +34,8 @@ export const ADAPTERS = [
     note: 'Site : pawapay.io. Pas encore branchée au code : aucun paiement n’est envoyé tant que son adaptateur n’existe pas.',
   },
   {
-    id: 'optgateway', label: 'OPT Gateway', kind: 'agregateur', available: true, implemented: false,
-    note: 'Site : optgateway.com. Pas encore branchée au code : aucun paiement n’est envoyé tant que son adaptateur n’existe pas.',
+    id: 'optgateway', label: 'OPT Gateway', kind: 'agregateur', available: true, implemented: true,
+    note: 'Paiement direct : mobile money et carte. Clé API et secret du webhook dans Plateforme → Intégrations → Paiements.',
   },
   {
     id: 'maishapay', label: 'Maishapay', kind: 'agregateur', available: true, implemented: false,
@@ -183,6 +183,39 @@ export function gateways() {
     updatedAt: null,
   };
   return [builtin, ...network.gateways.map(publicGateway)];
+}
+
+/**
+ * Identifiants internes d'une passerelle ajoutée (jamais renvoyés à l'interface).
+ * Réservé au serveur : appels à l'API du fournisseur et vérification des webhooks.
+ */
+export function gatewayCredentials(id) {
+  const gateway = rawNetwork().gateways.find((item) => item.id === String(id ?? '')) ?? null;
+  if (!gateway) return null;
+  return {
+    id: gateway.id,
+    adapter: gateway.adapter,
+    apiKey: gateway.apiKey || '',
+    webhookSecret: gateway.webhookSecret || '',
+    enabled: gateway.enabled,
+    priority: gateway.priority,
+    countries: gateway.countries,
+    methods: gateway.methods,
+  };
+}
+
+/**
+ * Passerelles OPT Gateway utilisables pour un pays et un moyen : activées, prêtes
+ * (clé + secret) et autorisées pour ce pays. La plus prioritaire est en tête.
+ */
+export function optgatewayUsable(countryCode, method) {
+  const country = String(countryCode ?? '').toUpperCase();
+  return rawNetwork().gateways
+    .filter((gateway) => gateway.adapter === 'optgateway' && gateway.enabled
+      && gateway.apiKey && gateway.webhookSecret
+      && (gateway.countries.length === 0 || (country && gateway.countries.includes(country)))
+      && gateway.methods[method])
+    .sort((a, b) => a.priority - b.priority);
 }
 
 /** Un pays accepte-t-il l'encaissement en ligne ? (ouvert par défaut) */

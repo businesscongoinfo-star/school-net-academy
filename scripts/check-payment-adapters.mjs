@@ -80,6 +80,15 @@ check('identifiant de paiement extrait d\'un webhook', () => {
   assert.equal(opt.paymentIdFromEvent({ type: 'payment.succeeded' }), null);
 });
 
+check('événements webhook : confirmer, échouer ou ignorer', () => {
+  assert.equal(opt.decideOptgatewayEvent('payment.succeeded'), 'confirm');
+  assert.equal(opt.decideOptgatewayEvent('checkout.session.completed'), 'confirm');
+  assert.equal(opt.decideOptgatewayEvent('payment.failed'), 'fail');
+  assert.equal(opt.decideOptgatewayEvent('payment.expired'), 'fail');
+  assert.equal(opt.decideOptgatewayEvent('payout.succeeded'), 'ignore');
+  assert.equal(opt.decideOptgatewayEvent('payment.review_required'), 'ignore');
+});
+
 // --- OPTGateway : signature des webhooks
 const now = 1_790_000_000;
 const body = JSON.stringify({ id: 'evt_1', type: 'payment.succeeded', data: { object: { id: 'pay_abc123' } } });

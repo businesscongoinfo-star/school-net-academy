@@ -13,7 +13,7 @@ Ce guide explique comment créer les clés API et les webhooks chez chaque fourn
 
 | Fournisseur | Adresse du webhook | Statut |
 | --- | --- | --- |
-| OPTGateway | `https://schoolnetacademy.com/api/payments/optgateway/webhook` | Pas encore active : à saisir chez OPTGateway quand l'équipe l'aura confirmé |
+| OPTGateway | `https://schoolnetacademy.com/api/webhooks/optgateway` | Active côté serveur : à saisir chez OPTGateway une fois la passerelle enregistrée dans la plateforme |
 | PawaPay | `https://schoolnetacademy.com/api/payments/pawapay/callback` | Pas encore active : à saisir chez PawaPay quand l'équipe l'aura confirmé |
 
 Ne saisissez pas ces adresses avant la confirmation : un webhook qui ne répond pas est réessayé pendant plusieurs heures par le fournisseur.
@@ -90,7 +90,7 @@ PawaPay ne propose pas de page de paiement : le client reçoit une demande sur s
 3. Saisissez la clé ou le jeton API et le secret du webhook. Ils sont enregistrés sans être réaffichés.
 4. Les passerelles ne s'affichent pas automatiquement sur le menu d'accueil : leur présentation publique reste un choix manuel.
 
-**État actuel :** les adaptateurs PawaPay et OPT Gateway sont préparés (requêtes, vérification des webhooks et des statuts, tests automatiques), mais **ils ne reçoivent pas encore de paiement réel**. Le branchement au parcours de paiement sera fait après votre validation (voir « Décisions à prendre »).
+**État actuel :** OPT Gateway (paiement direct, mobile money et carte) est branchée côté serveur : création du paiement, webhook signé, relecture du statut avant confirmation, facture mise à jour. L'interface parent n'est pas encore branchée. PawaPay reste préparé mais non branché.
 
 ## 4. Contrôles
 

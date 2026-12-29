@@ -166,3 +166,14 @@ export function verifyWebhookSignature(rawBody, header, secret, nowSeconds = Dat
   const received = Buffer.from(parts.v1, 'hex');
   return received.length === expected.length && crypto.timingSafeEqual(received, expected);
 }
+
+/**
+ * Que faire d'un événement webhook ? `confirm` = relire le paiement puis l'enregistrer ;
+ * `fail` = paiement non abouti ; `ignore` = rien à faire (y compris événements inconnus).
+ */
+export function decideOptgatewayEvent(type) {
+  if (type === 'payment.succeeded' || type === 'checkout.session.completed') return 'confirm';
+  if (type === 'payment.failed' || type === 'payment.expired' || type === 'payment.cancelled'
+    || type === 'checkout.session.expired' || type === 'checkout.session.cancelled') return 'fail';
+  return 'ignore';
+}
