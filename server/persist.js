@@ -73,20 +73,41 @@ export async function restore() {
     // plusieurs secondes (résolution DNS, réveil de la fonction). On lance donc
     // deux téléchargements en parallèle : le premier règle la connexion, le
     // second aboutit (`Promise.any` ignore l'appel qui expire).
-    const deadline = Date.now() + 25_000;
+    // Fenêtre large avec reprises : sur le plan gratuit, l'instantané complet
+    // (toute la base gzippée) peut dépasser 15 s à télécharger sur une instance à
+    // froid (réveil, DNS, taille). Abandonner après 15 s faisait démarrer le
+    // service sur une base VIDE : toutes les connexions étaient alors refusées
+    // (« identifiants incorrects »). On réessaie donc plusieurs fois, avec un
+    // budget par tentative paramétrable (SUPABASE_RESTORE_TIMEOUT_MS).
+    const perAttempt = Math.min(90_000, Math.max(20_000, Number(process.env.SUPABASE_RESTORE_TIMEOUT_MS || 30_000)));
+    const deadline = Date.now() + perAttempt * 2 + 15_000;
     const attempts = [];
     void remoteVersion(6_000).catch(() => null);
-    const budget = () => Math.min(15_000, Math.max(5_000, deadline - Date.now()));
+    const budget = () => Math.min(perAttempt, Math.max(8_000, deadline - Date.now()));
     let state = null;
     const started = Date.now();
-    try {
-      state = await Promise.any([
-        fetchState(budget()),
-        new Promise((resolve) => setTimeout(() => resolve(null), 400)).then(() => fetchState(budget())),
-      ]);
-      if (!state?.payload) attempts.push(`instantané absent (${Date.now() - started} ms)`);
-    } catch (error) {
-      attempts.push(`${error?.errors?.map((e) => e?.message).join(' | ') || error.message} (${Date.now() - started} ms)`);
+    let round = 0;
+    // On ne réessaie que lorsque la tentative a ÉCHOUÉ (délai dépassé, réseau).
+    // Si elle aboutit mais qu'aucun instantané n'existe encore (base neuve), il
+    // ne faut pas boucler : on démarre tout de suite sur une base vierge.
+    let roundFailed = true;
+    while (!state?.payload && roundFailed && Date.now() < deadline) {
+      round += 1;
+      roundFailed = false;
+      try {
+        state = await Promise.any([
+          fetchState(budget()),
+          new Promise((resolve) => setTimeout(() => resolve(null), 400)).then(() => fetchState(budget())),
+        ]);
+        if (!state?.payload) attempts.push(`instantané absent (essai ${round}, ${Date.now() - started} ms)`);
+      } catch (error) {
+        roundFailed = true;
+        attempts.push(`${error?.errors?.map((e) => e?.message).join(' | ') || error.message} (essai ${round}, ${Date.now() - started} ms)`);
+      }
+      // Petite pause avant une nouvelle tentative (Supabase lent ou réveil en cours).
+      if (!state?.payload && roundFailed && Date.now() < deadline) {
+        await new Promise((resolve) => setTimeout(resolve, 1_500));
+      }
     }
     if (!state?.payload) {
       lastError = attempts.join(' · ') || 'instantané distant introuvable';
