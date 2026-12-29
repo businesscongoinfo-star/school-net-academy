@@ -195,7 +195,7 @@ export function createSignature(req) {
   if (normalize(data.typedName).length < 3) throw badRequest('Saisissez votre nom complet.');
   const id = uid('sig');
   const signedAt = now();
-  const ip = String(req.headers['x-forwarded-for'] ?? req.ip ?? '').split(',')[0].trim().slice(0, 60) || null;
+  const ip = String(req.ip ?? req.socket?.remoteAddress ?? '').slice(0, 60) || null;
   const userAgent = String(req.headers['user-agent'] ?? '').slice(0, 180) || null;
   try {
     run(

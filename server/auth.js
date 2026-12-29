@@ -177,6 +177,10 @@ export function createSession(userId, epoch = sessionEpochOf(userId), { imperson
   const expires = new Date(created.getTime() + SESSION_DAYS * 24 * 60 * 60 * 1000);
   if (STATELESS) {
     const token = signToken({
+      // `typ: 'session'` distingue un vrai cookie de session des jetons signés à
+      // usage unique (code e-mail, ticket TOTP). Sans ce marqueur, un ticket OTP
+      // renvoyé dans une réponse JSON pouvait être rejoué comme cookie de session.
+      typ: 'session',
       uid: userId, ep: epoch, exp: expires.getTime(), ...(impersonatedBy ? { imp: impersonatedBy } : {}),
     });
     return { token, expiresAt: expires.toISOString() };
@@ -243,7 +247,12 @@ export function userFromRequest(req) {
 
   if (STATELESS) {
     const payload = verifyToken(token);
-    if (!payload || payload.mfa || payload.ep === undefined) return null;
+    // N'accepter qu'un vrai jeton de session : jamais un ticket à usage unique
+    // (code e-mail `emailCode`/`cid`/`purpose` ou ticket TOTP `mfa`), même valide
+    // et signé. Les sessions récentes portent `typ: 'session'`; les anciennes ne
+    // l'ont pas encore, on les tolère tant qu'elles ne portent aucun marqueur de ticket.
+    if (!payload || payload.mfa || payload.emailCode || payload.cid || payload.purpose
+        || (payload.typ && payload.typ !== 'session') || payload.ep === undefined) return null;
     const user = selectUser(payload.uid);
     if (!user || user.deleted_at) return null;
     // Révocation globale : un jeton d'une époque antérieure n'est plus valable.
@@ -290,6 +299,10 @@ export function sessionUserId(req) {
   if (!token) return null;
   const payload = verifyToken(token);
   if (!payload?.uid) return null;
+  // Un ticket à usage unique (code e-mail, TOTP) ne doit pas déclencher de
+  // rechargement d'instantané comme s'il s'agissait d'une session valide.
+  if (payload.mfa || payload.emailCode || payload.cid || payload.purpose
+      || (payload.typ && payload.typ !== 'session')) return null;
   // Un profil-témoin est volontairement absent de l'authentification : ne pas
   // tenter de le restaurer depuis un ancien instantané Supabase.
   if (get('SELECT deleted_at FROM users WHERE id = ?', payload.uid)?.deleted_at) return null;

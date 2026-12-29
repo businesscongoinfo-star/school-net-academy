@@ -311,6 +311,15 @@ function tenantGate(req, res, next) {
 
 const app = express();
 app.disable('x-powered-by');
+/*
+ * Derrière le proxy de Render/Vercel, un seul relais de confiance ajoute
+ * `X-Forwarded-For`. En déclarant un seul saut de confiance, `req.ip` devient
+ * l'IP réelle du client (le dernier maillon ajouté par le proxy), que le client
+ * ne peut pas forger en préfixant l'en-tête. Les routes doivent utiliser `req.ip`
+ * plutôt que de lire `x-forwarded-for` elles-mêmes (sinon la première entrée,
+ * contrôlée par l'appelant, rend les limites anti-abus contournables).
+ */
+app.set('trust proxy', 1);
 // Compresse les réponses textuelles (JSON, HTML, CSS et JS) pour réduire le
 // temps de transfert sur mobile et les coûts de bande passante. Le CDN peut
 // toujours servir ses copies mises en cache; `compression` ajoute Vary correctement.
@@ -394,12 +403,45 @@ app.use(['/api/learning/tutor/question', '/api/learning/tutor/transcribe'], requ
 
 app.use(express.json({ limit: '1mb' }));
 
+/*
+ * Politique de sécurité du contenu. Posée ici pour TOUTES les réponses, y compris
+ * sur Render (le serveur Node sert l'app en production ; `vercel.json` ne couvre
+ * que Vercel). Elle autorise les data/blob URLs très utilisées par l'app (photos
+ * base64, QR codes, génération PDF) et les styles en ligne de React.
+ *
+ * Déployée d'abord en « Report-Only » : elle n'empêche rien mais signale les
+ * violations réelles, afin de passer ensuite en mode bloquant sans risquer de
+ * casser une page. Les routes qui servent des pièces jointes isolées
+ * (schoolMedia.js, resource-shop.js) posent leur propre CSP stricte, qui écrase
+ * celle-ci sur ces seules réponses.
+ */
+const CONTENT_SECURITY_POLICY = [
+  "default-src 'self'",
+  "base-uri 'self'",
+  "object-src 'none'",
+  "frame-ancestors 'self'",
+  "img-src 'self' data: blob:",
+  "media-src 'self' blob: data:",
+  "font-src 'self' data:",
+  "style-src 'self' 'unsafe-inline'",
+  "script-src 'self'",
+  "connect-src 'self'",
+  "worker-src 'self' blob:",
+  "manifest-src 'self'",
+  "form-action 'self'",
+].join('; ');
+
 app.use((req, res, next) => {
   res.setHeader('X-Content-Type-Options', 'nosniff');
   res.setHeader('Referrer-Policy', req.path === '/activation-etudiant' ? 'no-referrer' : 'strict-origin-when-cross-origin');
   if (req.path === '/activation-etudiant') res.setHeader('Cache-Control', 'no-store');
   res.setHeader('X-Frame-Options', 'SAMEORIGIN');
   res.setHeader('Permissions-Policy', 'camera=(self), microphone=(self), geolocation=()');
+  // HSTS : uniquement en production (jamais en HTTP local), pour forcer HTTPS.
+  if (process.env.NODE_ENV === 'production') {
+    res.setHeader('Strict-Transport-Security', 'max-age=63072000; includeSubDomains; preload');
+  }
+  res.setHeader('Content-Security-Policy-Report-Only', CONTENT_SECURITY_POLICY);
   next();
 });
 

@@ -54,12 +54,11 @@ function valueFromAuditJson(text) {
   try { return JSON.parse(text); } catch { return text; }
 }
 
-/** Adresse réelle du client (derrière le proxy Vercel). */
+/** Adresse réelle du client (derrière le proxy Render/Vercel). */
 export function clientIp(req) {
-  const header = req?.headers?.['x-forwarded-for'];
-  if (typeof header === 'string' && header.length) return header.split(',')[0].trim().slice(0, 60);
-  const real = req?.headers?.['x-real-ip'];
-  if (typeof real === 'string' && real.length) return real.slice(0, 60);
+  // `req.ip` est résolu par Express selon `trust proxy` (un seul saut de confiance) :
+  // c'est l'IP ajoutée par le proxy, non forgeable par l'appelant. On ne lit donc
+  // plus `x-forwarded-for`/`x-real-ip` bruts, dont la première valeur est contrôlable.
   return String(req?.ip ?? req?.socket?.remoteAddress ?? '').slice(0, 60) || null;
 }
 

@@ -64,7 +64,7 @@ const toIsoDay = (value) => (value ? String(value).slice(0, 10) : null);
 router.get('/receipt/:token', asyncHandler(async (req, res) => {
   res.set('Cache-Control', 'no-store');
   res.set('X-Robots-Tag', 'noindex, nofollow');
-  const ip = (req.headers['x-forwarded-for'] ?? '').split(',')[0].trim() || req.ip || 'inconnu';
+  const ip = req.ip || req.socket?.remoteAddress || 'inconnu';
   if (!throttle(ip)) return res.status(429).json({ verified: false, reason: 'throttled', message: 'Trop de vérifications. Réessayez dans quelques minutes.' });
   const token = readReceiptVerificationToken(req.params.token);
   if (!token) return res.status(404).json({ verified: false, reason: 'unknown', message: 'Ce reçu ne peut pas être vérifié.' });
@@ -175,7 +175,7 @@ router.get('/teacher/:code', asyncHandler(async (req, res) => {
   res.set('Cache-Control', 'no-store');
   res.set('X-Robots-Tag', 'noindex, nofollow');
 
-  const ip = (req.headers['x-forwarded-for'] ?? '').split(',')[0].trim() || req.ip || 'inconnu';
+  const ip = req.ip || req.socket?.remoteAddress || 'inconnu';
   if (!throttle(ip)) {
     return res.status(429).json({ verified: false, reason: 'throttled', message: 'Trop de vérifications. Réessayez dans quelques minutes.' });
   }
@@ -238,7 +238,7 @@ router.get('/:code', asyncHandler(async (req, res) => {
   res.set('Cache-Control', 'no-store');
   res.set('X-Robots-Tag', 'noindex, nofollow');
 
-  const ip = (req.headers['x-forwarded-for'] ?? '').split(',')[0].trim() || req.ip || 'inconnu';
+  const ip = req.ip || req.socket?.remoteAddress || 'inconnu';
   if (!throttle(ip)) {
     res.status(429).json({ verified: false, reason: 'throttled', message: 'Trop de vérifications. Réessayez dans quelques minutes.' });
     return;

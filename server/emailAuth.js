@@ -111,8 +111,9 @@ function checkSendLimits({ userId, purpose, req }) {
   }
 
   limitRecord(sendLimitKey('user', userId, purpose), MAX_USER_SENDS, SEND_WINDOW_MS);
-  const forwarded = String(req?.headers?.['x-forwarded-for'] ?? '').split(',')[0].trim();
-  const ip = (forwarded || req?.ip || 'unknown').slice(0, 80);
+  // `req.ip` est fiable derrière le proxy (trust proxy configuré) et non forgeable
+  // par l'appelant, contrairement à la première entrée de `x-forwarded-for`.
+  const ip = String(req?.ip || req?.socket?.remoteAddress || 'unknown').slice(0, 80);
   limitRecord(sendLimitKey('ip', ip, purpose), MAX_IP_SENDS, IP_SEND_WINDOW_MS);
 }
 
