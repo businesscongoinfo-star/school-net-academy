@@ -77,47 +77,20 @@ production n'est effectué automatiquement.
 
 **Pointage automatique sur Render (plan gratuit).** Le service gratuit s’endort après 15 minutes sans trafic, et la minuterie interne ne tourne plus pendant ce temps : les absences ne seraient pas pointées après l’heure de cours. Le workflow GitHub `.github/workflows/attendance-cron.yml` appelle donc `/api/cron/attendance` toutes les 5 minutes (il réveille aussi le service). Configurez le même secret dans les deux endroits : `ATTENDANCE_CRON_SECRET` dans Render (variables du service) et dans GitHub (Settings > Secrets and variables > Actions). Un passage en plan payant supprime la mise en veille mais ce workflow reste utile comme second déclencheur.
 
-**Autres tâches automatiques.** Le workflow `.github/workflows/background-tasks.yml` appelle les mêmes routes `/api/cron/*` aux horaires de `vercel.json` : e-mails en file et import Gmail (toutes les 5 minutes), actualités (06 h et 17 h UTC), relances (06 h UTC), sauvegardes (01 h 35 UTC), rappels d’échéance d’abonnement à 15, 10 et 5 jours (07 h 20 UTC, route `/api/cron/subscription-reminders`) et bilans hebdomadaires (lundi 07 h 10 UTC).
+**Autres tâches automatiques.** Le workflow `.github/workflows/background-tasks.yml` appelle les mêmes routes `/api/cron/*` aux horaires de `vercel.json` : e-mails en file et import Gmail (toutes les 5 minutes), relances (06 h UTC), sauvegardes (01 h 35 UTC), rappels d’échéance d’abonnement à 15, 10 et 5 jours (07 h 20 UTC, route `/api/cron/subscription-reminders`) et bilans hebdomadaires (lundi 07 h 10 UTC).
 
 **Échéance d’abonnement.** À l’échéance, l’équipe et la direction sont bloquées (réponse 402 et redirection vers Abonnement) ; les familles gardent leur espace. Un rappel est envoyé à la direction 15, 10 et 5 jours avant l’échéance ; une bannière s’affiche aussi à l’équipe dans les 15 derniers jours. Il utilise le même secret `ATTENDANCE_CRON_SECRET`. Lancement manuel possible : **Actions → Tâches automatiques → Run workflow**.
 
 Le serveur Node démarre le même job automatique toutes les 60 secondes, mais il ne marque rien tant que la direction n’a pas activé la règle dans **Présences**. Le cron Vercel déclenche aussi `/api/cron/attendance` chaque minute (le plan Vercel doit autoriser cette fréquence; sinon, utilisez le planificateur Node/Render) : configurez `CRON_SECRET` (ou `ATTENDANCE_CRON_SECRET`) dans Vercel pour autoriser son en-tête Bearer. Si Render et Vercel doivent agir sur les mêmes dossiers, vérifiez qu’ils partagent le même projet Supabase et le même `SNAPSHOT_ID`, et que la migration `app_locks` / `claim_lock` est appliquée. Le bail partagé sérialise les exécutions et les marqueurs évitent les absences en double. Des instantanés distincts sont des environnements indépendants; ils ne se synchronisent pas.
 
-## Newsletter d’actualités éducatives
+## Actualités éducatives automatiques (retirées)
 
-Le worker Node vérifie les créneaux chaque minute et publie à **07 h et 18 h,
-heure `Africa/Brazzaville`**. `vercel.json` ajoute une relance de secours de
-06:00 à 06:09 UTC et de 17:00 à 17:09 UTC (UTC+1 à Brazzaville), via
-`GET /api/cron/education-news`. Pour l’activer, déployez aussi sur Vercel,
-configurez `CRON_SECRET` dans Vercel et gardez le même projet Supabase,
-`SNAPSHOT_ID` et la fonction de verrou `app_locks/claim_lock` sur les deux
-instances. Le verrou et la clé date/édition empêchent un double envoi. Sur
-Render Free, gardez le service éveillé (par exemple avec le moniteur d’uptime
-mentionné ci-dessous) si Vercel n’est pas déployé.
-
-Aucun endpoint de ministère n’est prérempli : **aucune URL RSS/API officielle
-n’a été validée pour les 54 pays**. La veille reste inactive pour un pays tant
-qu’un responsable plateforme n’a pas ajouté et confirmé son flux RSS/API officiel
-dans **Plateforme → Newsletter → Veille éducative**. L’ajout vérifie qu’il
-s’agit d’un flux RSS/Atom ou d’une API JSON publique, HTTPS, sans redirection,
-et contenant des liens d’articles sur le domaine du flux. Le responsable doit
-confirmer l’origine ministérielle; cette confirmation n’est pas une validation
-éditoriale de chaque édition. Les actualités centrales et ouest-africaines sont
-prioritaires, sans exclure les autres régions. Les créneaux sans actualité
-récente vérifiée ne produisent pas de newsletter.
-
-L’édition publique est publiée même si le fournisseur e-mail est temporairement
-indisponible; l’e-mail reste alors dans la file d’attente. Configurez aussi une
-clé IA éditoriale (`OPENAI_API_KEY` ou **Intégrations → IA**) et un fournisseur
-e-mail (`MAIL_PROVIDER`/configuration **Intégrations → E-mail**) pour une
-édition immédiate.
-
-**Tester l’édition** (Plateforme → Newsletter → Veille éducative) rédige une
-édition avec les flux confirmés et l’IA configurée, puis envoie **un seul
-message** à l’adresse saisie. Il ne crée aucune campagne ni publication,
-n’envoie à aucun abonné et ne marque aucune actualité comme utilisée. C’est un
-envoi réel : utilisez une adresse interne, et seulement après validation
-explicite du responsable.
+La publication automatique d’actualités (07 h et 18 h) et la veille éducative
+ont été retirées de l’application. Il n’y a plus de tâche planifiée, plus de
+route `/api/cron/education-news` ni de lettre automatique envoyée à tous les
+abonnés. Les campagnes newsletter envoyées manuellement par le marketing restent
+disponibles. Les tables `platform_news_*` et `education_news_*` sont conservées
+telles quelles dans la base (aucune suppression de données).
 
 ## Où vivent les données
 
