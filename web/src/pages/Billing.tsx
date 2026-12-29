@@ -394,7 +394,7 @@ export function Billing() {
           )}
           {online && !optCard && <MonerailsCoverage schoolCountry={data?.tenant?.countryCode ?? user?.tenant?.countryCode} />}
           {effectiveMethod === 'mobile_money' && (
-            <Field label="Numéro Mobile Money (facultatif)" hint="Pré-rempli sur la page de paiement ; vous pourrez le corriger.">
+            <Field label={usingOptMobile ? 'Numéro Mobile Money' : 'Numéro Mobile Money (facultatif)'} hint={usingOptMobile ? 'Le numéro qui recevra la demande de confirmation OPT Gateway.' : 'Pré-rempli sur la page de paiement ; vous pourrez le corriger.'}>
               <Input value={phone} onChange={(event) => setPhone(event.target.value)} placeholder="+242 06 000 00 00" />
             </Field>
           )}
@@ -423,7 +423,7 @@ export function Billing() {
             <Button variant="primary" icon={online ? CreditCard : ShieldCheck} loading={pending} onClick={pay} disabled={!selected}>
               {usingOptCard ? `Payer en ${optCurrency} par carte` : usingOptMobile ? 'Payer par Mobile Money' : online ? `Payer ${selected ? priceOf(selected) : ''} en ligne` : 'Déclarer le paiement'}
             </Button>
-            <span className="tiny muted"><LockKeyhole size={12} /> {online ? 'Monerails · 3D Secure' : 'activation par notre équipe'}</span>
+            <span className="tiny muted"><LockKeyhole size={12} /> {usingOptCard || usingOptMobile ? 'OPT Gateway · paiement sécurisé' : online ? 'Monerails · 3D Secure' : 'activation par notre équipe'}</span>
           </div>
           </Card>
         ))}
