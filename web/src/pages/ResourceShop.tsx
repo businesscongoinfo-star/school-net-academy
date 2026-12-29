@@ -9,6 +9,101 @@ import { useLanguage, translate } from '../lib/language';
 import { Badge, Button, Card, EmptyState, Field, Input, PageHeader, Select, StatCard, Textarea } from '../components/ui';
 import { ReceiptDocument, type ReceiptDocumentData } from '../components/ReceiptDocument';
 
+/** Achat d'un document en RDC : OPT Gateway (carte USD ou CDF, mobile money CDF). */
+type OptgatewayQuote = { options: { card: boolean; mobileMoney: boolean }; prices: { USD: number; CDF: number } };
+
+function OptgatewayBuy({ resourceId, studentId, isParent, onChanged }: {
+  resourceId: string; studentId: string; isParent: boolean; onChanged: () => void;
+}) {
+  const __snaLanguage = useLanguage();
+  const t = (text: string) => translate(__snaLanguage, text);
+  const [method, setMethod] = useState<'card_usd' | 'card_cdf' | 'mobile_money'>('card_usd');
+  const [phone, setPhone] = useState('');
+  const [reference, setReference] = useState<string | null>(null);
+  const [message, setMessage] = useState<string | null>(null);
+  const [error, setError] = useState<string>('');
+  const ready = !isParent || Boolean(studentId);
+  const quote = useQuery({
+    queryKey: ['resource-shop', 'optgateway-quote', resourceId, studentId],
+    enabled: ready,
+    queryFn: () => get<OptgatewayQuote>(`/resource-shop/resources/${encodeURIComponent(resourceId)}/optgateway-quote?${new URLSearchParams(isParent ? { studentId } : {})}`),
+  });
+  const options = quote.data?.options;
+  const price = method === 'card_usd' ? quote.data?.prices.USD : quote.data?.prices.CDF;
+  const priceLabel = method === 'card_usd' ? 'USD' : 'CDF';
+
+  const pay = useMutation({
+    mutationFn: () => post<{ ok: boolean; reference: string; url?: string | null; waiting?: boolean }>(
+      `/resource-shop/resources/${encodeURIComponent(resourceId)}/purchase-optgateway`,
+      {
+        ...(isParent ? { studentId } : {}),
+        ...(method === 'mobile_money' ? { method: 'mobile_money', phone: phone || null } : { method: 'card', currency: method === 'card_cdf' ? 'CDF' : 'USD' }),
+      },
+    ),
+    onSuccess: (result) => {
+      setError('');
+      onChanged();
+      // Carte : page sécurisée OPT Gateway. Mobile money : validation sur le téléphone du client.
+      const url = safeOptgatewayCheckoutUrl(result.url);
+      if (url) {
+        preserveAuthForNextNavigation();
+        window.location.assign(url);
+        return;
+      }
+      setReference(result.reference);
+      setMessage(t('Validez le paiement sur votre téléphone, puis cliquez sur « Vérifier mon paiement ».'));
+    },
+    onError: (reason) => setError(reason instanceof ApiError ? t(reason.message) : t('Impossible de démarrer le paiement.')),
+  });
+
+  const check = useMutation({
+    mutationFn: (ref: string) => post<{ ok: boolean; state: string; message?: string }>(`/resource-shop/purchases/${encodeURIComponent(ref)}/confirm`, {}),
+    onSuccess: (result) => {
+      onChanged();
+      if (result.state === 'paye') {
+        setReference(null); setError(''); setMessage(t('Paiement confirmé par OPT Gateway. Le document est maintenant débloqué.'));
+      } else if (result.state === 'echec') {
+        setReference(null); setMessage(''); setError(t('Le paiement a échoué ou a été annulé. Vous pouvez réessayer.'));
+      } else {
+        setError(''); setMessage(t('Le paiement est encore en attente chez OPT Gateway. Ne recommencez pas ; vérifiez à nouveau dans quelques instants.'));
+      }
+    },
+    onError: (reason) => setError(reason instanceof ApiError ? t(reason.message) : t('Vérification impossible pour le moment.')),
+  });
+
+  const canPay = ready && Boolean(options) && !pay.isPending && !reference
+    && (method === 'mobile_money' ? Boolean(options?.mobileMoney && phone.trim()) : Boolean(options?.card));
+
+  return (
+    <div className="stack gap-8">
+      {quote.isLoading && ready && <p className="small muted">{t('Chargement des tarifs OPT Gateway…')}</p>}
+      {quote.isError && <p role="alert" className="error-text">{quote.error instanceof ApiError ? t(quote.error.message) : t('Tarif indisponible.')}</p>}
+      {options && <>
+        <div className="row gap-8 wrap">
+          <Field label={t('Mode de paiement')}>
+            <Select value={method} disabled={Boolean(reference)} onChange={(event) => setMethod(event.target.value as typeof method)}>
+              {options.card && <option value="card_usd">{t('Carte bancaire · USD')}</option>}
+              {options.card && <option value="card_cdf">{t('Carte bancaire · CDF')}</option>}
+              {options.mobileMoney && <option value="mobile_money">{t('Mobile Money · CDF')}</option>}
+            </Select>
+          </Field>
+          {method === 'mobile_money' && <Field label={t('Numéro Mobile Money')}>
+            <Input value={phone} disabled={Boolean(reference)} placeholder="+243 97 000 00 00" onChange={(event) => setPhone(event.target.value)} />
+          </Field>}
+        </div>
+        {price !== undefined && <p className="small"><span>{t('Prix du document')} : </span><strong>{formatNumber(price)} {priceLabel}</strong></p>}
+        <p className="tiny muted">{t('Le document reste verrouillé jusqu’à la confirmation d’OPT Gateway.')}</p>
+        {!reference && <Button variant="primary" icon={ShoppingBag} loading={pay.isPending} disabled={!canPay}
+          onClick={() => pay.mutate()}>{t('Payer avec OPT Gateway')}</Button>}
+        {reference && <Button variant="ghost" loading={check.isPending} onClick={() => check.mutate(reference)}>{t('Vérifier mon paiement')}</Button>}
+      </>}
+      {message && <p role="status" className="small">{message}</p>}
+      {error && <p role="alert" className="error-text">{error}</p>}
+    </div>
+  );
+}
+
+
 
 type LevelKind = 'tous' | 'classe' | 'cycle' | 'filiere' | 'niveau' | 'semestre' | 'autre';
 type Level = { id: string; name: string; kind: LevelKind; classId: string | null; programId: string | null;
@@ -19,6 +114,7 @@ type StudentOption = { id: string; name: string; studentType: string; className:
 type ShopContext = { role: string; buyerName: string; shopEnabled: boolean; school: { id: string; name: string; kind: string; institutionType: string };
   currency: string; decimals: number; country: string; onlineCollection: boolean; paymentReady: boolean;
   paymentReason: string | null; operators: Operator[]; classes?: SchoolOption[]; programs?: SchoolOption[];
+  optgateway?: { available: boolean; card: boolean; mobileMoney: boolean };
   students?: StudentOption[]; student?: StudentOption };
 type Purchase = { id: string; reference: string; status: 'en_attente' | 'paye' | 'echec'; operator: string;
   createdAt: string; confirmedAt: string | null; checkoutUrl: string | null };
@@ -71,6 +167,17 @@ function readFile(file: File) {
     reader.onerror = () => reject(new Error('Fichier illisible.'));
     reader.readAsDataURL(file);
   });
+}
+
+/** Page de paiement OPT Gateway : seulement https sur *.optgateway.com, sans identifiants ni port. */
+function safeOptgatewayCheckoutUrl(value: unknown) {
+  if (typeof value !== 'string') return null;
+  try {
+    const url = new URL(value);
+    const host = url.hostname.toLowerCase();
+    return url.protocol === 'https:' && (host === 'optgateway.com' || host.endsWith('.optgateway.com'))
+      && !url.username && !url.password && (!url.port || url.port === '443') ? url.href : null;
+  } catch { return null; }
 }
 
 function safeCheckoutUrl(value: unknown) {
@@ -208,6 +315,8 @@ export function ResourceShop({ embedded = false }: { embedded?: boolean }) {
 
   const context = useQuery({ queryKey: ['resource-shop', 'context'], queryFn: () => get<ShopContext>('/resource-shop/context') });
   const shopContext = context.data;
+  // RDC : les achats passent par OPT Gateway (carte USD/CDF, mobile money CDF).
+  const rdc = Boolean(shopContext?.optgateway?.available);
   const levelsQuery = useQuery({ queryKey: ['resource-shop', 'levels'], queryFn: () => get<{ items: Level[] }>('/resource-shop/levels'), enabled: isAdmin });
   const levels = levelsQuery.data?.items ?? [];
   const students = shopContext?.students ?? [];
@@ -558,8 +667,11 @@ export function ResourceShop({ embedded = false }: { embedded?: boolean }) {
         </Field>
           {!students.length && <p className="small muted">{t('Aucun dossier actif n’est rattaché à ce compte parent.')}</p>}
         </Card>}
-        {!shopContext.operators.length && <Card className="card-pad"><p>{t('Le paiement Mobile Money n’est pas disponible pour la devise ou le pays de cet établissement.')}</p></Card>}
-        {!!shopContext.operators.length && <Card className="card-pad"><Field label={t('Opérateur Mobile Money')}>
+        {rdc && <Card className="card-pad"><p className="small"><strong>{t('Paiement par OPT Gateway')}</strong></p>
+          <p className="small muted">{t('Pour la RDC, les achats se règlent par carte (USD ou CDF) ou par mobile money (CDF). Le document est débloqué après confirmation d’OPT Gateway.')}</p>
+          {!shopContext.optgateway?.available && <p role="status" className="small">{t('Le paiement OPT Gateway n’est pas encore activé pour cet établissement.')}</p>}</Card>}
+        {!rdc && !shopContext.operators.length && <Card className="card-pad"><p>{t('Le paiement Mobile Money n’est pas disponible pour la devise ou le pays de cet établissement.')}</p></Card>}
+        {!rdc && !!shopContext.operators.length && <Card className="card-pad"><Field label={t('Opérateur Mobile Money')}>
           <Select value={operator} onChange={(event) => { setOperator(event.target.value); setSelectedResource(''); }}>
             {shopContext.operators.map((item) => <option key={item.code} value={item.code}>{item.label} · {item.code}</option>)}
           </Select>
@@ -586,14 +698,17 @@ export function ResourceShop({ embedded = false }: { embedded?: boolean }) {
                 {resource.purchase?.status === 'paye' ? <><Badge tone="success">{t('Déjà acheté par ce compte')}</Badge><a className="btn btn-secondary" href={`/api/resource-shop/resources/${encodeURIComponent(resource.id)}/download`}><ArrowDownToLine size={16} />{t('Télécharger')}</a></>
                   : resource.purchase?.status === 'en_attente' ? <><Badge tone="warning">{t('Paiement en attente')}</Badge>
                     {resource.purchase.checkoutUrl && <Button onClick={() => { const url = safeCheckoutUrl(resource.purchase?.checkoutUrl); if (url) { preserveAuthForNextNavigation(); window.location.assign(url); } }}>{t('Reprendre le paiement')}</Button>}
-                    <Button variant="ghost" loading={verifyPurchase.isPending} onClick={() => verifyPurchase.mutate(resource.purchase!.reference)}>{t('Vérifier auprès de Monerails')}</Button></>
-                    : <Button variant="primary" icon={ShoppingBag} disabled={!shopContext.onlineCollection || !shopContext.paymentReady || !shopContext.operators.length || (isParent && !studentId)} loading={startPurchase.isPending && startPurchase.variables?.id === resource.id}
+                    <Button variant="ghost" loading={verifyPurchase.isPending} onClick={() => verifyPurchase.mutate(resource.purchase!.reference)}>{resource.purchase?.operator === 'OPT' ? t('Vérifier mon paiement') : t('Vérifier auprès de Monerails')}</Button></>
+                    : <Button variant="primary" icon={ShoppingBag} disabled={!shopContext.onlineCollection || (rdc ? !shopContext.optgateway?.available : (!shopContext.paymentReady || !shopContext.operators.length)) || (isParent && !studentId)} loading={startPurchase.isPending && startPurchase.variables?.id === resource.id}
                       onClick={() => { setSelectedResource(resource.id); setNotice(''); setError(''); }}>
                       {selectedResource === resource.id ? t('Actualiser le devis') : t('Acheter ce document')}
                     </Button>}
               </div>
             </div>
-            {selectedResource === resource.id && !resource.purchase && <div className="resource-quote">
+            {rdc && selectedResource === resource.id && !resource.purchase && <div className="resource-quote">
+              <OptgatewayBuy resourceId={resource.id} studentId={isParent ? studentId : ''} isParent={isParent} onChanged={invalidateBuyer} />
+            </div>}
+            {!rdc && selectedResource === resource.id && !resource.purchase && <div className="resource-quote">
               {quote.isLoading && <p className="small muted">{t('Calcul du total Mobile Money…')}</p>}
               {quote.isError && <p role="alert" className="error-text">{quote.error instanceof ApiError ? t(quote.error.message) : t('Devis indisponible.')}</p>}
               {quote.data && <>
