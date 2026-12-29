@@ -251,5 +251,74 @@ await step('aucune clé ni secret exposés dans les réponses publiques', async 
   assert.equal(serialized.includes(SECRET), false);
 });
 
+/* ----- RDC : routage, mobile money OPT (CDF), plafond, affichage USD ----- */
+await step('RDC : le routage ne choisit que OPT Gateway, jamais Monerails', async () => {
+  const target = pn.collectionTarget(tenantRow('tnt_sub_cd'));
+  assert.equal(target.ok, true);
+  assert.equal(target.provider.adapter, 'optgateway');
+});
+
+await step('RDC : mobile money OPT disponible ; Congo-Brazzaville : indisponible', async () => {
+  assert.equal(sub.optgatewayMobileMoneyAvailable(tenantRow('tnt_sub_cd')), true);
+  assert.equal(sub.optgatewayMobileMoneyAvailable(tenantRow('tnt_sub_cg')), false);
+});
+
+await step('affichage : prix en USD pour la RDC, devise locale ailleurs', async () => {
+  assert.equal(sub.displayCurrencyOf(tenantRow('tnt_sub_cd')), 'USD');
+  assert.equal(sub.displayCurrencyOf(tenantRow('tnt_sub_cg')), 'XAF');
+});
+
+await step('mobile money : numéro requis, rien n’est envoyé à OPT', async () => {
+  calls = [];
+  const result = await sub.startOptgatewaySubscriptionCheckout({
+    tenant: tenantRow('tnt_sub_cd'), plan: 'essentiel', currency: 'USD', method: 'mobile_money', returnUrlFor,
+  });
+  assert.equal(result.ok, false);
+  assert.equal(calls.length, 0);
+});
+
+await step('mobile money : au-delà de 1 000 000 CDF refusé sans appel (carte proposée)', async () => {
+  calls = [];
+  const result = await sub.startOptgatewaySubscriptionCheckout({
+    tenant: tenantRow('tnt_sub_cd'), plan: 'pro', currency: 'CDF', months: 12,
+    method: 'mobile_money', phone: '+243 97 000 00 01', returnUrlFor,
+  });
+  assert.equal(result.ok, false);
+  assert.match(result.error, /plafond Mobile Money/);
+  assert.equal(calls.length, 0);
+});
+
+let mmStarted;
+await step('mobile money : demande en CDF envoyée à OPT, sans redirection, numéro transmis', async () => {
+  calls = [];
+  mmStarted = await sub.startOptgatewaySubscriptionCheckout({
+    tenant: tenantRow('tnt_sub_cd'), plan: 'essentiel', currency: 'USD', months: 1,
+    method: 'mobile_money', phone: '+243 97 000 00 01', returnUrlFor,
+  });
+  assert.equal(mmStarted.ok, true, mmStarted.error);
+  const expected = sub.optgatewayCardQuote(planById('essentiel'), 'CDF', 1);
+  const post = calls.find((call) => call.method === 'POST');
+  assert.equal(post.body.method, 'mobile_money');
+  assert.equal(post.body.currency, 'CDF');
+  assert.equal(post.body.amount, String(expected.amountMajor));
+  assert.equal(post.body.customer.phone, '+243970000001');
+  assert.equal(mmStarted.url, returnUrlFor(mmStarted.reference), 'page d’attente, pas de redirection carte');
+  const intent = intentRow(mmStarted.reference);
+  assert.equal(intent.status, 'en_attente');
+  assert.equal(intent.currency, 'CDF');
+  assert.equal(intent.msisdn, '+243970000001');
+  assert.equal(JSON.parse(intent.payload).method, 'mobile_money');
+});
+
+await step('mobile money : OPT confirme le montant exact → abonnement activé en CDF par mobile money', async () => {
+  paymentState = { status: 'succeeded' };
+  const outcome = await sub.reconcileSubscription(mmStarted.reference);
+  assert.equal(outcome.state, 'paye');
+  const row = subsOf('tnt_sub_cd').find((item) => item.method === 'mobile_money');
+  assert.equal(row.method, 'mobile_money');
+  assert.equal(row.currency, 'CDF');
+});
+
+
 console.log(`\n${passed} vérification(s) réussie(s)${process.exitCode ? ' — ÉCHEC' : ''}`);
 process.exit(process.exitCode ?? 0);

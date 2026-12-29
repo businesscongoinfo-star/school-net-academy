@@ -84,9 +84,17 @@ export function Billing() {
   // Carte OPT Gateway : écoles de RDC uniquement, en USD ou en CDF (prix fournis par le serveur).
   const optCard = data?.optgatewayCard ?? null;
   const [optCurrency, setOptCurrency] = useState<'USD' | 'CDF'>('USD');
-  const methods = METHODS.filter((option) => onlineSubscriptionAllowed || (option.id !== 'mobile_money' && option.id !== 'carte'));
+  // RDC : le paiement en ligne passe par OPT Gateway uniquement (carte, et mobile money en CDF).
+  const methods = METHODS.filter((option) => {
+    if (option.id === 'mobile_money' || option.id === 'carte') {
+      if (!onlineSubscriptionAllowed) return false;
+      if (optCard) return option.id === 'carte' ? optCard.methods.card : optCard.methods.mobile_money;
+    }
+    return true;
+  });
   const effectiveMethod = methods.some((option) => option.id === method) ? method : (methods[0]?.id ?? 'virement');
   const usingOptCard = effectiveMethod === 'carte' && Boolean(optCard);
+  const usingOptMobile = effectiveMethod === 'mobile_money' && Boolean(optCard);
   const online = effectiveMethod === 'mobile_money' || effectiveMethod === 'carte';
 
   async function pay() {
@@ -95,12 +103,18 @@ export function Billing() {
       setError('L’offre Université se souscrit sur demande. Contactez notre service pour l’activation manuelle.');
       return;
     }
-    if (usingOptCard) {
+    if (usingOptCard || usingOptMobile) {
+      if (usingOptMobile && phone.trim().length < 6) {
+        setError('Saisissez le numéro Mobile Money qui recevra la demande de paiement.');
+        return;
+      }
       setPending(true);
       try {
         const result = await post<{ url: string; reference: string }>(
           '/platform/billing/checkout-optgateway',
-          { plan: planId, currency: optCurrency },
+          usingOptMobile
+            ? { plan: planId, method: 'mobile_money', currency: 'CDF', phone: phone.trim() }
+            : { plan: planId, method: 'card', currency: optCurrency },
         );
         preserveAuthForNextNavigation();
         window.location.assign(result.url);
@@ -328,7 +342,7 @@ export function Billing() {
             ))}
           </div>
 
-          {online && (
+          {online && !optCard && (
             <div className="callout">
               <ShieldCheck size={16} />
               <div>
@@ -338,6 +352,15 @@ export function Billing() {
                   (MTN MoMo, Airtel Money, Orange Money, Moov, Wave…) ou réglez par carte
                   bancaire. L'abonnement s'active automatiquement dès la confirmation.
                 </p>
+              </div>
+            </div>
+          )}
+          {usingOptMobile && optCard && selected && !selected.manualOnly && (
+            <div className="callout">
+              <Smartphone size={16} />
+              <div>
+                <strong>Mobile Money · OPT Gateway</strong>
+                <p className="small">{__snaT('Le montant est encaissé en francs congolais ({value1}). Vous recevrez une demande de confirmation sur votre téléphone ; l’abonnement s’active après validation.', { value1: optCard.prices[selected.id]?.CDF != null ? formatCurrency(optCard.prices[selected.id]?.CDF ?? 0, 'CDF') : '—' })}</p>
               </div>
             </div>
           )}
@@ -369,7 +392,7 @@ export function Billing() {
               </div>
             </div>
           )}
-          {online && !usingOptCard && <MonerailsCoverage schoolCountry={data?.tenant?.countryCode ?? user?.tenant?.countryCode} />}
+          {online && !optCard && <MonerailsCoverage schoolCountry={data?.tenant?.countryCode ?? user?.tenant?.countryCode} />}
           {effectiveMethod === 'mobile_money' && (
             <Field label="Numéro Mobile Money (facultatif)" hint="Pré-rempli sur la page de paiement ; vous pourrez le corriger.">
               <Input value={phone} onChange={(event) => setPhone(event.target.value)} placeholder="+242 06 000 00 00" />
@@ -398,7 +421,7 @@ export function Billing() {
 
           <div className="row gap-10" style={{ marginTop: 16, alignItems: 'center' }}>
             <Button variant="primary" icon={online ? CreditCard : ShieldCheck} loading={pending} onClick={pay} disabled={!selected}>
-              {usingOptCard ? `Payer en ${optCurrency} par carte` : online ? `Payer ${selected ? priceOf(selected) : ''} en ligne` : 'Déclarer le paiement'}
+              {usingOptCard ? `Payer en ${optCurrency} par carte` : usingOptMobile ? 'Payer par Mobile Money' : online ? `Payer ${selected ? priceOf(selected) : ''} en ligne` : 'Déclarer le paiement'}
             </Button>
             <span className="tiny muted"><LockKeyhole size={12} /> {online ? 'Monerails · 3D Secure' : 'activation par notre équipe'}</span>
           </div>

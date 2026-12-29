@@ -17,6 +17,9 @@ import { monerailsConfig } from './momo.js';
 
 /** Moyens de paiement gérés par pays et par passerelle. */
 export const METHODS = ['mobile_money', 'card'];
+
+/** Pays dont tous les encaissements en ligne passent par OPT Gateway. */
+export const RDC_COUNTRY = 'CD';
 const METHOD_LABELS = { mobile_money: 'Mobile Money', card: 'carte bancaire' };
 const BUILTIN_ID = 'monerails';
 
@@ -466,6 +469,8 @@ export function collectionTarget(tenant, { method = null } = {}) {
   const country = String(tenant?.country_code ?? '').toUpperCase();
   const name = onlineCountryName(country);
   const refuse = (reason) => ({ ok: false, reason });
+  // RDC : tout encaissement en ligne passe par OPT Gateway (Monerails n'y est pas routé).
+  const rdc = country === RDC_COUNTRY;
 
   if (country && !countryOnline(country)) {
     return refuse(`Le paiement en ligne est fermé pour ${name}. Notre équipe peut l'ouvrir.`);
@@ -479,12 +484,16 @@ export function collectionTarget(tenant, { method = null } = {}) {
 
   const usable = gateways()
     .filter((gateway) => gateway.enabled && gateway.implemented && gateway.ready
+      && !(rdc && gateway.builtin)
       && (gateway.countries.length === 0 || (country && gateway.countries.includes(country)))
       && wanted.some((item) => gateway.methods[item]))
     .sort((a, b) => Number(b.id === preferred) - Number(a.id === preferred) || a.priority - b.priority);
 
   const chosen = usable[0];
   if (!chosen) {
+    if (rdc) {
+      return refuse('Paiement en ligne indisponible pour la RDC : la passerelle OPT Gateway doit être activée et configurée (clé et secret du webhook) dans Plateforme → Paiements.');
+    }
     const monerails = providers()[0];
     if (!monerails.ready && monerails.enabled) {
       const missing = [

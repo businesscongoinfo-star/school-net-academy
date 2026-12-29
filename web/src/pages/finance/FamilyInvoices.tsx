@@ -266,6 +266,38 @@ export function FamilyInvoices() {
     setMessage('');
   };
 
+  // RDC : frais scolaires réglés uniquement par OPT Gateway (carte ou mobile money).
+  if (String(user?.tenant?.countryCode ?? '').toUpperCase() === 'CD') {
+    return <Card className="mb-16 family-payment-card">
+      <header className="family-payment-hero">
+        <div className="family-payment-hero-main">
+          <span className="family-payment-hero-mark"><CreditCard size={23} /></span>
+          <div className="family-payment-hero-copy">
+            <div className="family-payment-eyebrow"><span>Espace famille</span><i /> Paiement en ligne</div>
+            <h2>Règlement des frais scolaires</h2>
+            <p>Choisissez le moyen de paiement pour chaque facture. Le solde n’est modifié qu’après confirmation par OPT Gateway.</p>
+          </div>
+        </div>
+        <div className="family-payment-secure-pill">
+          <span><ShieldCheck size={18} /></span>
+          <div><strong>Paiement sécurisé</strong><small>Propulsé par OPT Gateway</small></div>
+        </div>
+      </header>
+      <div className="family-payment-content">
+        {invoices.isLoading && <div className="family-payment-loading" role="status"><span className="spinner" />Chargement de vos factures…</div>}
+        {invoices.isError && <div className="family-payment-alert is-warning" role="alert">
+          <FileText size={18} /><div><strong>Vos factures sont momentanément indisponibles.</strong><span>Réessayez dans un instant.</span></div>
+          <Button size="sm" onClick={() => invoices.refetch()}>{__snaT("Réessayer")}</Button>
+        </div>}
+        {!invoices.isLoading && !invoices.isError && !due.length && <div className="family-payment-empty">
+          <span className="family-payment-empty-mark"><CheckCircle2 size={24} /></span>
+          <div><strong>Aucune facture à régler</strong><p>Vos factures en attente apparaîtront ici.</p></div>
+        </div>}
+        {due.map((invoice) => <OptgatewayPaymentPanel key={invoice.id} invoice={invoice} />)}
+      </div>
+    </Card>;
+  }
+
   return <Card className="mb-16 family-payment-card">
     <header className="family-payment-hero">
       <div className="family-payment-hero-main">
