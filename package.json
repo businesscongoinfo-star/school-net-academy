@@ -89,7 +89,8 @@
     "check:bulletin-ai": "node scripts/check-bulletin-ai.mjs && node scripts/check-report-headings.mjs",
     "check:payment-adapters": "node scripts/check-payment-adapters.mjs",
     "check:optgateway-flow": "node scripts/check-optgateway-flow.mjs",
-    "check:optgateway-subscription": "node scripts/check-optgateway-subscription.mjs"
+    "check:optgateway-subscription": "node scripts/check-optgateway-subscription.mjs",
+    "check:optgateway-shop-admission": "node scripts/check-optgateway-shop-admission.mjs"
   },
   "engines": {
     "node": ">=22.5"

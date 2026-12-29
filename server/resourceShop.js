@@ -5,6 +5,8 @@ import { monerailsConfig, publicMonerailsCheckoutUrl } from './momo.js';
 import { formatMinor } from './money.js';
 
 export const RESOURCE_PURCHASE_KIND = 'resource_purchase';
+/** Fournisseurs autorisés à confirmer un achat (Monerails ailleurs, OPT Gateway en RDC). */
+const RESOURCE_PROVIDERS = ['monerails', 'optgateway'];
 const TOKEN_LIFETIME_MS = 7 * 24 * 60 * 60 * 1000;
 const digest = (token) => crypto.createHash('sha256').update(token).digest('hex');
 
@@ -135,7 +137,7 @@ export async function confirmResourcePurchase(intent, providerObject = null) {
   db.exec('BEGIN IMMEDIATE');
   try {
     const current = get('SELECT * FROM payment_intents WHERE id=?', intent?.id);
-    if (!current || current.provider !== 'monerails') {
+    if (!current || !RESOURCE_PROVIDERS.includes(current.provider)) {
       db.exec('ROLLBACK');
       return { ok: false, error: 'Intention Monerails introuvable.' };
     }
@@ -195,7 +197,7 @@ export function failResourcePurchase(intent, providerObject = null) {
   db.exec('BEGIN IMMEDIATE');
   try {
     const current = get('SELECT * FROM payment_intents WHERE id=?', intent?.id);
-    if (!current || current.provider !== 'monerails') {
+    if (!current || !RESOURCE_PROVIDERS.includes(current.provider)) {
       db.exec('COMMIT');
       return { ok: false, found: false };
     }

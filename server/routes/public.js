@@ -22,6 +22,11 @@ import {
   saveClientMutation, savedMutationResponse,
 } from '../clientMutations.js';
 import { collectionTarget } from '../paymentNetwork.js';
+import { publicAppUrl } from '../env.js';
+import {
+  convertMajor, newOptReference, optgatewayCollectionOptions, refreshOptgatewayIntent, startOptgatewayCollection,
+} from '../optgatewayPayments.js';
+import { failAdmissionOptgatewayPayment, openAdmissionOptgatewayPayment } from '../admissionOptgateway.js';
 import { feeOperatorsFor, familyPaymentQuote } from '../monerailsFees.js';
 import { parseBody, asyncHandler, badRequest, notFound, conflict, makeReference } from '../helpers.js';
 import { accessState } from '../platform.js';
@@ -447,6 +452,7 @@ function publicAdmissionResponse(tenant, admission, documents = [], duplicate = 
     testFee: Number(admission.test_fee ?? 0),
     testFeeStatus: admission.test_fee_status ?? 'non_requis',
     testFeeNote: tenant.test_fee_note ?? null,
+    onlinePayment: onlinePaymentOf({ ...admission, school_id: tenant.id }),
     documents: documents.map((doc) => ({ kind: doc.kind, label: doc.label, fileName: doc.fileName })),
     message: duplicate
       ? 'Votre demande est déjà transmise à l’établissement. Il vous répondra rapidement.'
@@ -643,7 +649,22 @@ function onlinePaymentOf(admission) {
   const settings = get('SELECT online_collection FROM finance_settings WHERE school_id = ?', admission.school_id);
   const enabled = Number(settings?.online_collection ?? 0) === 1 && Boolean(tenant)
     && tenantFeatureEnabled(admission.school_id, 'paiements_famille_en_ligne');
-  if (!enabled) return { available: false, reason: "L'établissement n'a pas activé le paiement en ligne." };
+  const isRdc = String(tenant?.country_code ?? '').toUpperCase() === 'CD';
+  if (!enabled) return { available: false, rdc: isRdc, reason: "L'établissement n'a pas activé le paiement en ligne." };
+  // RDC : OPT Gateway uniquement (carte en USD ou CDF, mobile money en CDF).
+  const optgateway = optgatewayCollectionOptions(tenant);
+  if (String(tenant.country_code ?? '').toUpperCase() === 'CD') {
+    const rdcCurrency = String(tenant.currency ?? 'CDF').toUpperCase();
+    if (!optgateway.available) return { available: false, rdc: true, reason: 'Pour la RDC, les encaissements en ligne passent par OPT Gateway : la passerelle doit être activée et configurée.' };
+    const fee = Number(admission.test_fee ?? 0);
+    return {
+      available: true, rdc: true, provider: 'OPT Gateway', currency: rdcCurrency, operators: [],
+      optgateway: {
+        card: optgateway.card, mobileMoney: optgateway.mobileMoney,
+        prices: { CDF: fee, USD: convertMajor(fee, rdcCurrency, 'USD') },
+      },
+    };
+  }
   const target = collectionTarget(tenant);
   if (!target.ok) return { available: false, reason: target.reason };
   if (target.provider.adapter !== 'monerails') return { available: false, reason: 'Pour la RDC, les encaissements en ligne passent par OPT Gateway : utilisez le paiement OPT Gateway.' };
@@ -850,6 +871,80 @@ router.post('/admissions/:token/confirm', asyncHandler(async (req, res) => {
  * « payé » quand l'établissement confirme la réception (ou via le webhook de
  * l'opérateur quand les clés sont configurées).
  */
+/* ----- Frais d'inscription en RDC : OPT Gateway (carte USD/CDF ou mobile money CDF) ----- */
+
+const optgatewayAdmissionSchema = z.object({
+  method: z.enum(['card', 'mobile_money']),
+  currency: z.enum(['USD', 'CDF']).optional(),
+  phone: z.string().trim().max(40).nullable().optional(),
+}).strict();
+
+router.post('/admissions/:token/pay-optgateway', asyncHandler(async (req, res) => {
+  const admission = dossierByToken(req.params.token);
+  const data = parseBody(optgatewayAdmissionSchema, req.body);
+  const amount = Number(admission.test_fee ?? 0);
+  if (!amount) throw badRequest('Cet établissement ne demande pas de frais d’inscription.');
+  if (admission.test_fee_status === 'paye') throw conflict('Les frais d’inscription sont déjà réglés.');
+  if (!['a_payer', 'en_attente'].includes(admission.test_fee_status)) {
+    throw badRequest('Les frais d’inscription ne sont pas attendus pour ce dossier.');
+  }
+  const settings = get('SELECT online_collection FROM finance_settings WHERE school_id = ?', admission.school_id);
+  if (Number(settings?.online_collection ?? 0) !== 1 || !tenantFeatureEnabled(admission.school_id, 'paiements_famille_en_ligne')) {
+    throw badRequest("Cet établissement n'a pas activé le paiement en ligne.");
+  }
+  const tenant = get('SELECT * FROM tenants WHERE id = ?', admission.school_id);
+  const options = optgatewayCollectionOptions(tenant);
+  if (!options.available) throw badRequest('Le paiement OPT Gateway n’est pas disponible pour cet établissement.');
+  if (data.method === 'card' && (!options.card || !data.currency)) {
+    throw badRequest('Choisissez la devise de la carte (USD ou CDF) ; le paiement par carte OPT doit être activé.');
+  }
+  if (data.method === 'mobile_money' && (!options.mobileMoney || !data.phone)) {
+    throw badRequest('Le mobile money OPT Gateway doit être activé et votre numéro renseigné.');
+  }
+  const currency = data.method === 'mobile_money' ? 'CDF' : data.currency;
+  const schoolCurrency = String(tenant.currency ?? 'CDF').toUpperCase();
+  const major = convertMajor(amount, schoolCurrency, currency);
+  const amountMinor = toMinor(major, currency);
+  const pending = get("SELECT reference FROM admission_payments WHERE admission_id = ? AND status = 'en_attente' LIMIT 1", admission.id);
+  if (pending) throw conflict(`Un paiement (${pending.reference}) est déjà en attente. Vérifiez-le avant d’en lancer un autre.`);
+
+  const reference = newOptReference();
+  openAdmissionOptgatewayPayment({
+    admission, reference, amountMajor: major, currency, method: data.method, phone: data.phone ?? null,
+  });
+  let started;
+  try {
+    started = await startOptgatewayCollection({
+      tenant, reference, amountMinor, currency, method: data.method,
+      phone: data.method === 'mobile_money' ? data.phone : null,
+      description: `Frais d’inscription — ${admission.student_name}`.slice(0, 200),
+      payload: { kind: 'admission', admissionId: admission.id, method: data.method },
+      returnUrlFor: (ref) => `${publicAppUrl()}/dossier/${encodeURIComponent(req.params.token)}?paiement=reussi&ref=${encodeURIComponent(ref)}`,
+    });
+  } catch (error) {
+    failAdmissionOptgatewayPayment(admission.id, reference);
+    if (error.status && error.status < 500) throw badRequest(error.message);
+    throw error;
+  }
+  res.status(201).json({
+    ok: true, reference, url: started.url, waiting: started.waiting,
+    message: started.waiting ? 'Validez le paiement sur votre téléphone.' : 'Redirection vers la page sécurisée OPT Gateway.',
+  });
+}));
+
+router.post('/admissions/:token/optgateway-refresh', asyncHandler(async (req, res) => {
+  const admission = dossierByToken(req.params.token);
+  const { reference } = parseBody(z.object({ reference: z.string().trim().min(3).max(60) }).strict(), req.body);
+  const intent = get("SELECT * FROM payment_intents WHERE provider = 'optgateway' AND reference = ? AND school_id = ?",
+    reference, admission.school_id);
+  let payload = {};
+  try { payload = JSON.parse(intent?.payload || '{}'); } catch { payload = {}; }
+  if (!intent || payload.admissionId !== admission.id) throw notFound('Paiement introuvable.');
+  const result = await refreshOptgatewayIntent(intent);
+  const fresh = get('SELECT test_fee_status FROM admissions WHERE id = ?', admission.id);
+  res.json({ status: result.status, feeStatus: fresh?.test_fee_status ?? null });
+}));
+
 router.post('/admissions/:token/pay', asyncHandler(async (req, res) => {
   const admission = dossierByToken(req.params.token);
   const data = parseBody(z.object({
@@ -865,6 +960,14 @@ router.post('/admissions/:token/pay', asyncHandler(async (req, res) => {
   if (admission.test_fee_status === 'paye') throw conflict('Les frais d’inscription sont déjà réglés.');
   if (!['a_payer', 'en_attente'].includes(admission.test_fee_status)) {
     throw badRequest('Les frais d’inscription ne sont pas attendus pour ce dossier.');
+  }
+
+  // RDC : tout encaissement de la plateforme passe par OPT Gateway (route dédiée) ; Monerails et l'annonce « momo » sont fermés.
+  if (data.method !== 'sur_place') {
+    const feeTenant = get('SELECT country_code FROM tenants WHERE id = ?', admission.school_id);
+    if (String(feeTenant?.country_code ?? '').toUpperCase() === 'CD') {
+      throw badRequest('Pour la RDC, les frais d’inscription se règlent par OPT Gateway (carte ou mobile money).');
+    }
   }
 
   /*

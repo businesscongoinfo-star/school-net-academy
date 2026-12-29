@@ -338,13 +338,140 @@ const FEE_LABELS: Record<string, string> = {
   exonere: 'Frais de test exonérés',
 };
 
+/** Paiement des frais de test en RDC : OPT Gateway (carte USD ou CDF, mobile money CDF). */
+type OptgatewayOnline = {
+  available: boolean; rdc?: boolean; reason?: string;
+  optgateway?: { card: boolean; mobileMoney: boolean; prices: { CDF: number; USD: number } };
+};
+
+function OptgatewayFee({
+  token, amount, status, note, online, onPaid,
+}: {
+  token: string; amount: number; status: string; note?: string | null;
+  online: OptgatewayOnline; onPaid?: () => void;
+}) {
+  const __snaLanguage = useLanguageForStaticUI();
+  const __snaT = (text: string) => translateStaticUI(__snaLanguage, text);
+  const og = online.optgateway;
+  const [method, setMethod] = useState<'card_usd' | 'card_cdf' | 'mobile_money'>(og?.card ? 'card_usd' : 'mobile_money');
+  const [phone, setPhone] = useState('');
+  const [reference, setReference] = useState<string | null>(null);
+  const [message, setMessage] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const usd = og?.prices.USD ?? 0;
+  const cdf = og?.prices.CDF ?? amount;
+  const shownAmount = method === 'card_usd' ? `${formatNumber(usd)} USD` : `${formatNumber(cdf)} CDF`;
+
+  const pay = useMutation({
+    mutationFn: () => post<{ ok: boolean; reference: string; url?: string | null; waiting?: boolean; message: string }>(
+      `/public/admissions/${encodeURIComponent(token)}/pay-optgateway`,
+      method === 'mobile_money'
+        ? { method: 'mobile_money', phone: phone || null }
+        : { method: 'card', currency: method === 'card_cdf' ? 'CDF' : 'USD' },
+    ),
+    onSuccess: (result) => {
+      // Carte : page sécurisée OPT Gateway. Mobile money : validation sur le téléphone.
+      if (result.url) {
+        preserveAuthForNextNavigation();
+        window.location.assign(result.url);
+        return;
+      }
+      setReference(result.reference);
+      setMessage(result.message);
+      setError(null);
+    },
+    onError: (err) => setError(err instanceof ApiError ? err.message : 'Paiement impossible pour le moment.'),
+  });
+
+  const check = useMutation({
+    mutationFn: () => post<{ status: string; feeStatus: string | null }>(
+      `/public/admissions/${encodeURIComponent(token)}/optgateway-refresh`,
+      { reference },
+    ),
+    onSuccess: (result) => {
+      if (result.feeStatus === 'paye') {
+        setReference(null);
+        setError(null);
+        setMessage('Paiement confirmé par OPT Gateway. Merci.');
+        onPaid?.();
+        return;
+      }
+      if (result.status === 'echec') {
+        setReference(null);
+        setMessage(null);
+        setError('Le paiement a échoué ou a été annulé. Vous pouvez réessayer.');
+        return;
+      }
+      setMessage('Paiement toujours en attente de confirmation. Vérifiez de nouveau dans un instant.');
+    },
+    onError: (err) => setError(err instanceof ApiError ? err.message : 'Vérification impossible pour le moment.'),
+  });
+
+  const noMethod = !og?.card && !og?.mobileMoney;
+  const surPlace = useMutation({
+    mutationFn: () => post<{ message: string }>(`/public/admissions/${encodeURIComponent(token)}/pay`, { method: 'sur_place' }),
+    onSuccess: (result) => { setError(null); setMessage(result.message); onPaid?.(); },
+    onError: (err) => setError(err instanceof ApiError ? err.message : 'Enregistrement impossible pour le moment.'),
+  });
+  const canPay = !noMethod && !pay.isPending && !reference
+    && (method === 'mobile_money' ? Boolean(og?.mobileMoney && phone.trim()) : Boolean(og?.card));
+
+  return (
+    <div className="pub-fee">
+      <div className="pub-fee-head">
+        <Wallet size={16} />
+        <strong>{formatNumber(usd || amount)} USD</strong>
+        <span className="tiny muted">{`(${formatNumber(cdf)} CDF)`}</span>
+        <span className={status === 'paye' ? 'pub-status open' : 'pub-status closed'}><StaticText source={FEE_LABELS[status] ?? status} /></span>
+      </div>
+      {note && <p className="small muted" style={{ margin: '2px 0 0' }}>{note}</p>}
+      {noMethod ? (
+        <p className="form-alert"><ShieldCheck size={14} /> <span>{online.reason ?? __snaT('Paiement en ligne indisponible pour le moment.')}</span></p>
+      ) : (
+        <>
+          <p className="tiny muted">{<StaticText source={"Paiement sécurisé par OPT Gateway. Le dossier est marqué payé seulement après confirmation."} />}</p>
+          <div className="pub-fee-grid">
+            <Field label={<StaticText source={"Mode de paiement"} />}>
+              <Select value={method} onChange={(event) => setMethod(event.target.value as typeof method)} disabled={Boolean(reference)}>
+                {og?.card && <option value="card_usd">{__snaT('Carte bancaire · USD')}</option>}
+                {og?.card && <option value="card_cdf">{__snaT('Carte bancaire · CDF')}</option>}
+                {og?.mobileMoney && <option value="mobile_money">{__snaT('Mobile Money · CDF')}</option>}
+              </Select>
+            </Field>
+            {method === 'mobile_money' && (
+              <Field label={<StaticText source={"Numéro Mobile Money"} />}>
+                <Input value={phone} onChange={(event) => setPhone(event.target.value)} placeholder="+243 97 000 00 00" disabled={Boolean(reference)} />
+              </Field>
+            )}
+          </div>
+          <p className="small" style={{ margin: '4px 0' }}>{<StaticText source={"Montant à payer : "} />}<strong>{shownAmount}</strong></p>
+          {!reference && (
+            <Button variant="primary" icon={CreditCard} loading={pay.isPending} disabled={!canPay} onClick={() => pay.mutate()}>
+              {<StaticText source={"Payer avec OPT Gateway"} />}
+            </Button>
+          )}
+          {reference && (
+            <Button variant="secondary" loading={check.isPending} onClick={() => check.mutate()}>
+              {<StaticText source={"Vérifier mon paiement"} />}
+            </Button>
+          )}
+        </>
+      )}
+      {!reference && <Button variant="secondary" loading={surPlace.isPending} onClick={() => surPlace.mutate()}>{<StaticText source={"Je réglerai sur place"} />}</Button>}
+      {message && <p className="small" style={{ color: 'var(--primary-700)', margin: 0 }}><CheckCircle2 size={13} /> {message}</p>}
+      {error && <p className="form-alert"><ShieldCheck size={14} /> <span>{error}</span></p>}
+    </div>
+  );
+}
+
 /** Bloc « frais de test » : état + règlement Mobile Money ou sur place. */
 function FeePanel({
   token, amount, currency, status, note, online, onPaid,
 }: {
   token: string; amount: number; currency: string; status: string; note?: string | null;
   online?: {
-    available: boolean; provider?: string; reason?: string;
+    available: boolean; rdc?: boolean; provider?: string; reason?: string;
+    optgateway?: { card: boolean; mobileMoney: boolean; prices: { CDF: number; USD: number } };
     operators?: { code: string; label: string; collectionBps: number; payoutBps: number; source: string }[];
   } | null;
   onPaid?: () => void;
@@ -393,6 +520,10 @@ function FeePanel({
   });
 
   if (!amount) return null;
+  // RDC : tout règlement passe par OPT Gateway ; Monerails n'est pas proposé.
+  if (online?.rdc && status !== 'paye' && status !== 'exonere') {
+    return <OptgatewayFee token={token} amount={amount} status={status} note={note} online={online} onPaid={onPaid} />;
+  }
 
   return (
     <div className="pub-fee">
@@ -444,7 +575,7 @@ function FeePanel({
               <Button variant="primary" icon={CreditCard} loading={pay.isPending}
                 disabled={!quote.data || pay.isPending} onClick={() => pay.mutate('en_ligne')}>{<StaticText source={"Payer en ligne ("} />}{formatNumber(quote.data?.totalMinor ?? 0)} {currency})
               </Button>
-            ) : (
+            ) : online?.rdc ? null : (
               <Button variant="primary" icon={Wallet} loading={pay.isPending} onClick={() => pay.mutate('momo')}>{<StaticText source={"Payer par Mobile Money"} />}</Button>
             )}
             <Button variant="secondary" loading={pay.isPending} onClick={() => pay.mutate('sur_place')}>{<StaticText source={"Je réglerai sur place"} />}</Button>
@@ -472,6 +603,7 @@ type Created = {
   testFee?: number;
   testFeeStatus?: string;
   testFeeNote?: string | null;
+  onlinePayment?: OptgatewayOnline | null;
   documents?: { label: string }[];
 };
 
@@ -702,6 +834,7 @@ export function SchoolProfile() {
                 currency={school.currency}
                 status={done.testFeeStatus ?? 'a_payer'}
                 note={done.testFeeNote ?? null}
+                online={done.onlinePayment ?? null}
               />
             )}
             <div className="row gap-10 wrap" style={{ justifyContent: 'center', marginTop: 6 }}>

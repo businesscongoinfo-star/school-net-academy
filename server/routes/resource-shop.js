@@ -10,8 +10,11 @@ import { accessState, tenantOf } from '../platform.js';
 import { isModuleEnabled } from '../modules.js';
 import { settingsOf } from '../finance.js';
 import { familyPaymentQuote, feeOperatorsFor } from '../monerailsFees.js';
-import { decimalsOf } from '../money.js';
+import { decimalsOf, fromMinor, toMinor } from '../money.js';
 import { collectionTarget } from '../paymentNetwork.js';
+import {
+  convertMajor, newOptReference, optgatewayCollectionOptions, refreshOptgatewayIntent, startOptgatewayCollection,
+} from '../optgatewayPayments.js';
 import { intentReference, monerailsConfig, publicMonerailsCheckoutUrl } from '../momo.js';
 import { startSchoolCheckout } from '../collections.js';
 import { createReceiptVerificationToken } from '../receiptVerification.js';
@@ -316,6 +319,7 @@ router.get('/context', asyncHandler(async (req, res) => {
   const tenant = schoolTenant(schoolId);
   const options = feeOperatorsFor(tenant.country_code, tenant.currency);
   const collection = collectionTarget(tenant);
+  const optgateway = optgatewayCollectionOptions(tenant);
   const context = {
     role: req.user.role,
     buyerName: req.user.name,
@@ -325,8 +329,9 @@ router.get('/context', asyncHandler(async (req, res) => {
     decimals: decimalsOf(tenant.currency),
     country: String(tenant.country_code ?? '').toUpperCase(),
     onlineCollection: settingsOf(schoolId).onlineCollection,
-    paymentReady: collection.ok && collection.provider.adapter === 'monerails',
-    paymentReason: collection.ok && collection.provider.adapter !== 'monerails' ? 'Pour la RDC, les encaissements en ligne passent par OPT Gateway : utilisez le paiement OPT Gateway.' : (collection.ok ? null : collection.reason),
+    optgateway,
+    paymentReady: optgateway.available || (collection.ok && collection.provider.adapter === 'monerails'),
+    paymentReason: optgateway.available ? null : (collection.ok && collection.provider.adapter !== 'monerails' ? 'Pour la RDC, les encaissements en ligne passent par OPT Gateway : la passerelle doit être activée et configurée.' : (collection.ok ? null : collection.reason)),
     operators: options,
   };
   if (req.user.role === 'admin') {
@@ -555,6 +560,102 @@ router.get('/resources', asyncHandler(async (req, res) => {
   res.json({ items });
 }));
 
+/* ----------- RDC : achat de document par OPT Gateway (carte ou mobile money) ----------- */
+
+const optgatewayPurchaseSchema = z.object({
+  studentId: z.string().trim().min(1).max(100).optional(),
+  method: z.enum(['card', 'mobile_money']),
+  currency: z.enum(['USD', 'CDF']).optional(),
+  phone: z.string().trim().max(40).nullable().optional(),
+}).strict();
+
+/** Prix du document dans la devise d'encaissement (USD ou CDF pour la carte, CDF pour le mobile money). */
+function optgatewayPriceFor(resource, tenant, method, currency) {
+  const base = String(resource.currency || tenant.currency || 'CDF').toUpperCase();
+  const target = method === 'mobile_money' ? 'CDF' : String(currency || 'USD').toUpperCase();
+  const major = convertMajor(fromMinor(Number(resource.price_minor), base), base, target);
+  return { currency: target, amountMajor: major, amountMinor: toMinor(major, target) };
+}
+
+function requireOptgatewayRdc(tenant) {
+  const options = optgatewayCollectionOptions(tenant);
+  if (!options.available) {
+    throw badRequest('Pour la RDC, les achats de documents se règlent par OPT Gateway : la passerelle doit être activée et configurée.');
+  }
+  return options;
+}
+
+router.get('/resources/:id/optgateway-quote', asyncHandler(async (req, res) => {
+  requireBuyer(req);
+  requireShopEnabled(req);
+  const schoolId = schoolOf(req);
+  const student = studentForBuyer(req, req.user.role === 'parent' ? String(req.query.studentId ?? '') : null);
+  const resource = get("SELECT * FROM learning_resources WHERE id=? AND school_id=? AND status='publie'", req.params.id, schoolId);
+  if (!resource) throw notFound('Ressource introuvable.');
+  requireAudience(resource, schoolId, student);
+  const tenant = schoolTenant(schoolId);
+  ensureOnlineCollection(schoolId);
+  const options = requireOptgatewayRdc(tenant);
+  res.json({
+    options,
+    prices: {
+      USD: optgatewayPriceFor(resource, tenant, 'card', 'USD').amountMajor,
+      CDF: optgatewayPriceFor(resource, tenant, 'mobile_money', null).amountMajor,
+    },
+  });
+}));
+
+router.post('/resources/:id/purchase-optgateway', asyncHandler(async (req, res) => {
+  requireBuyer(req);
+  requireShopEnabled(req);
+  const data = parseBody(optgatewayPurchaseSchema, req.body);
+  const schoolId = schoolOf(req);
+  const student = studentForBuyer(req, data.studentId ?? null);
+  const resource = get("SELECT * FROM learning_resources WHERE id=? AND school_id=? AND status='publie'", req.params.id, schoolId);
+  if (!resource) throw notFound('Ressource introuvable.');
+  requireAudience(resource, schoolId, student);
+  const tenant = schoolTenant(schoolId);
+  ensureOnlineCollection(schoolId);
+  const options = requireOptgatewayRdc(tenant);
+  if (data.method === 'card' && !options.card) throw badRequest('Le paiement par carte OPT Gateway n’est pas activé pour votre pays.');
+  if (data.method === 'mobile_money' && !options.mobileMoney) throw badRequest('Le mobile money OPT Gateway n’est pas activé pour votre pays.');
+  if (data.method === 'card' && !data.currency) throw badRequest('Choisissez la devise de la carte (USD ou CDF).');
+  if (data.method === 'mobile_money' && !data.phone) throw badRequest('Numéro Mobile Money requis.');
+  if (get("SELECT id FROM resource_purchases WHERE school_id=? AND resource_id=? AND buyer_user_id=? AND status='paye'",
+    schoolId, resource.id, req.user.id)) throw conflict('Ce compte a déjà acheté cette ressource.');
+  if (get("SELECT id FROM resource_purchases WHERE school_id=? AND resource_id=? AND buyer_user_id=? AND status='en_attente'",
+    schoolId, resource.id, req.user.id)) throw conflict('Un achat de ce document est déjà en attente. Vérifiez-le avant de recommencer.');
+
+  const price = optgatewayPriceFor(resource, tenant, data.method, data.currency);
+  const reference = newOptReference();
+  const id = uid('rpu');
+  const timestamp = now();
+  run(`INSERT INTO resource_purchases(id,reference,school_id,resource_id,buyer_user_id,buyer_role,target_student_id,
+      operator,amount_minor,charged_minor,currency,status,created_at,updated_at)
+    VALUES(?,?,?,?,?,?,?,?,?,?,?,'en_attente',?,?)`,
+  id, reference, schoolId, resource.id, req.user.id, req.user.role, student.id, 'OPT',
+  price.amountMinor, price.amountMinor, price.currency, timestamp, timestamp);
+  const purchase = get('SELECT * FROM resource_purchases WHERE id=?', id);
+  let started;
+  try {
+    started = await startOptgatewayCollection({
+      tenant, reference, amountMinor: price.amountMinor, currency: price.currency, method: data.method,
+      phone: data.method === 'mobile_money' ? data.phone : null,
+      description: `Document pédagogique — ${resource.title}`.slice(0, 200),
+      payload: { kind: RESOURCE_PURCHASE_KIND, resourcePurchaseId: id, principalMinor: price.amountMinor },
+      returnUrlFor: (ref) => checkoutReferenceUrl(purchase, ref),
+    });
+  } catch (error) {
+    run("UPDATE resource_purchases SET status='echec', updated_at=? WHERE id=? AND status='en_attente'", now(), id);
+    if (error.status && error.status < 500) throw badRequest(error.message);
+    throw error;
+  }
+  res.status(201).json({
+    ok: true, purchaseId: id, reference, method: data.method, currency: price.currency,
+    amount: price.amountMajor, url: started.url, waiting: started.waiting,
+  });
+}));
+
 router.get('/resources/:id/quote', asyncHandler(async (req, res) => {
   requireBuyer(req);
   requireShopEnabled(req);
@@ -679,6 +780,22 @@ router.post('/purchases/:reference/confirm', asyncHandler(async (req, res) => {
     req.params.reference, schoolId, req.user.id);
   if (!purchase) throw notFound('Achat introuvable.');
   if (purchase.status === 'paye') return res.json({ ok: true, state: 'paye', alreadyConfirmed: true });
+  if (purchase.operator === 'OPT') {
+    // Achat payé par OPT Gateway (RDC) : seule la relecture OPT peut débloquer le document.
+    const optIntent = get("SELECT * FROM payment_intents WHERE reference=? AND school_id=? AND provider='optgateway'",
+      purchase.reference, schoolId);
+    if (!optIntent || resourceIntentPayload(optIntent).resourcePurchaseId !== purchase.id) throw notFound('Session de paiement introuvable.');
+    const result = await refreshOptgatewayIntent(optIntent);
+    const fresh = get('SELECT status FROM resource_purchases WHERE id=?', purchase.id);
+    if (fresh?.status === 'paye') return res.json({ ok: true, state: 'paye' });
+    return res.json({
+      ok: false,
+      state: result.status === 'echec' ? 'echec' : 'en_attente',
+      message: result.status === 'echec'
+        ? 'OPT Gateway indique que le paiement a échoué ou été annulé. Vous pouvez réessayer.'
+        : 'Le paiement est encore en attente chez OPT Gateway. Ne recommencez pas ; vérifiez à nouveau dans quelques instants.',
+    });
+  }
   const intent = get('SELECT * FROM payment_intents WHERE reference=? AND school_id=? AND provider=\'monerails\'',
     purchase.reference, schoolId);
   if (!intent || resourceIntentPayload(intent).resourcePurchaseId !== purchase.id) throw notFound('Session de paiement introuvable.');
@@ -708,6 +825,7 @@ router.post('/purchases/:reference/resume', asyncHandler(async (req, res) => {
   const purchase = get("SELECT * FROM resource_purchases WHERE reference=? AND school_id=? AND buyer_user_id=? AND status='en_attente'",
     req.params.reference, schoolId, req.user.id);
   if (!purchase) throw notFound('Achat en attente introuvable.');
+  if (purchase.operator === 'OPT') throw conflict('Ce paiement OPT Gateway se vérifie avec « Vérifier mon paiement ».');
   const result = await checkoutForPurchase({ req, purchase, tenant: schoolTenant(schoolId) });
   res.status(result.uncertain ? 202 : result.ok ? 200 : 400).json(result);
 }));

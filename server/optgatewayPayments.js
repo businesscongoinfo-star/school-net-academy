@@ -11,8 +11,11 @@ import crypto from 'node:crypto';
 import { db, get, run, now, uid, all } from './db.js';
 import { confirmIntent } from './routes/finance.js';
 import { activateFromIntent } from './subscriptions.js';
-import { fromMinor } from './money.js';
-import { gatewayCredentials, optgatewayUsable } from './paymentNetwork.js';
+import { fromMinor, toMinor } from './money.js';
+import { countryOnline, gatewayCredentials, optgatewayUsable } from './paymentNetwork.js';
+import { convert, FX_RATES } from './platform.js';
+import { confirmResourcePurchase, failResourcePurchase, RESOURCE_PURCHASE_KIND } from './resourceShop.js';
+import { confirmAdmissionOptgateway, failAdmissionOptgatewayPayment } from './admissionOptgateway.js';
 import {
   createPayment, retrievePayment, paymentSucceeded, paymentIdFromEvent,
   verifyWebhookSignature, decideOptgatewayEvent, normalizePhone,
@@ -35,7 +38,7 @@ function intentOf(reference, schoolId = null) {
  * Référence unique OPT-AAAA-XXXXXXXX. Aléatoire et vérifiée en base : le compteur
  * Monerails (MOMO-…) ne voit pas ces références et produirait des doublons.
  */
-function newOptReference() {
+export function newOptReference() {
   for (let attempt = 0; attempt < 5; attempt += 1) {
     const reference = `OPT-${new Date().getFullYear()}-${crypto.randomBytes(4).toString('hex').toUpperCase()}`;
     if (!get('SELECT id FROM payment_intents WHERE reference = ?', reference)) return reference;
@@ -45,6 +48,113 @@ function newOptReference() {
 
 function payloadOf(intent) {
   try { return JSON.parse(intent.payload || '{}'); } catch { return {}; }
+}
+
+/** Plafond et plancher du mobile money OPT Gateway, en CDF. */
+export const OPT_MM_MIN_CDF = 1_000;
+export const OPT_MM_MAX_CDF = 1_000_000;
+
+/** Adresse de paiement acceptée : HTTPS, hôte OPT Gateway uniquement, sans identifiants. */
+export function safeOptgatewayUrl(value) {
+  try {
+    const url = new URL(String(value ?? ''));
+    const host = url.hostname.toLowerCase();
+    const trusted = host === 'optgateway.com' || host.endsWith('.optgateway.com');
+    return url.protocol === 'https:' && trusted && !url.username && !url.password ? url.href : null;
+  } catch { return null; }
+}
+
+/**
+ * Montant converti entre devises au taux indicatif de la plateforme (même base FCFA).
+ * Sert à afficher le prix en USD pour la RDC ; le montant encaissé est celui de la devise choisie.
+ */
+export function convertMajor(amountMajor, fromCurrency, toCurrency) {
+  const from = String(fromCurrency).toUpperCase();
+  const to = String(toCurrency).toUpperCase();
+  if (from === to) return Number(amountMajor);
+  const fcfa = Number(amountMajor) / Number(FX_RATES[from]);
+  return convert(fcfa, to);
+}
+
+/** Moyens OPT Gateway offerts à cet établissement (RDC uniquement, passerelle prête). */
+export function optgatewayCollectionOptions(tenant) {
+  const country = String(tenant?.country_code ?? '').toUpperCase();
+  const online = country === 'CD' && countryOnline(country);
+  const card = online && optgatewayUsable(country, 'card').length > 0;
+  const mobileMoney = online && optgatewayUsable(country, 'mobile_money').length > 0;
+  return { available: card || mobileMoney, card, mobileMoney, cardCurrencies: ['USD', 'CDF'], mobileMoneyCurrency: 'CDF' };
+}
+
+/**
+ * Ouvre un paiement OPT Gateway pour un objet donné (achat de document, frais d'inscription).
+ * La référence est fournie par l'appelant, qui crée sa propre ligne avant cet appel.
+ * Le retour est relu au serveur : seule la relecture OPT peut confirmer.
+ */
+export async function startOptgatewayCollection({
+  tenant, reference, amountMinor, currency, method, phone = null, description = '', payload = {}, returnUrlFor = null,
+}) {
+  const code = String(currency ?? '').toUpperCase();
+  if (!OPT_METHOD_LABELS[method]) throw fail('Moyen de paiement non proposé pour cette passerelle.');
+  if (method === 'mobile_money') {
+    if (code !== 'CDF') throw fail('Le mobile money OPT Gateway encaisse en francs congolais (CDF).');
+    if (amountMinor < OPT_MM_MIN_CDF || amountMinor > OPT_MM_MAX_CDF) {
+      throw fail('Ce montant dépasse le plafond Mobile Money (1 000 000 CDF) : réglez par carte en dollars.');
+    }
+    if (!phone) throw fail('Numéro Mobile Money requis.');
+  } else if (!CURRENCIES.has(code)) {
+    throw fail('Devise non prise en charge par OPT Gateway (CDF ou USD).');
+  }
+  const [gateway] = optgatewayUsable(tenant?.country_code, method);
+  if (!gateway) throw fail('Aucune passerelle OPT Gateway n’est prête pour ce pays et ce moyen.', 409);
+  const normalizedPhone = phone ? normalizePhone(phone) : null;
+  const credentials = gatewayCredentials(gateway.id);
+  const intentId = uid('pmi');
+  const ts = now();
+  const stored = {
+    ...payload, gatewayId: gateway.id, method, methodLabel: OPT_METHOD_LABELS[method],
+    description: String(description).slice(0, 200),
+  };
+  run(`INSERT INTO payment_intents (id, reference, school_id, invoice_id, student_id, provider, msisdn,
+         amount_minor, currency, status, external_ref, payload, created_at, updated_at, confirmed_at)
+       VALUES (?, ?, ?, NULL, NULL, 'optgateway', ?, ?, ?, 'en_attente', NULL, ?, ?, ?, NULL)`,
+    intentId, reference, tenant.id, normalizedPhone, Number(amountMinor), code, JSON.stringify(stored), ts, ts);
+
+  const failIntent = (message) => run(
+    "UPDATE payment_intents SET status = 'echec', payload = ?, updated_at = ? WHERE id = ? AND status = 'en_attente'",
+    JSON.stringify({ ...stored, providerMessage: String(message).slice(0, 300) }), now(), intentId,
+  );
+  let providerPayment;
+  try {
+    providerPayment = await createPayment({
+      apiKey: credentials.apiKey,
+      amount: fromMinor(amountMinor, code),
+      currency: code,
+      reference,
+      method,
+      phone: normalizedPhone,
+      description,
+      metadata: { intent: reference },
+      returnUrl: method === 'card' && typeof returnUrlFor === 'function' ? returnUrlFor(reference) : null,
+    });
+  } catch (error) {
+    failIntent(error.message);
+    throw error;
+  }
+  const redirect = method === 'card'
+    ? safeOptgatewayUrl(providerPayment.nextAction?.type === 'redirect' ? providerPayment.nextAction.url : null)
+    : null;
+  if (method === 'card' && !redirect) {
+    failIntent('Lien de paiement OPT Gateway absent ou non reconnu.');
+    throw fail('OPT Gateway n’a pas renvoyé de page de paiement sécurisée. Aucun lien ne sera ouvert.', 502);
+  }
+  run("UPDATE payment_intents SET external_ref = ?, payload = ?, updated_at = ? WHERE id = ? AND status = 'en_attente'",
+    providerPayment.id, JSON.stringify({ ...stored, providerStatus: providerPayment.status, nextAction: providerPayment.nextAction }).slice(0, 4000),
+    now(), intentId);
+  return {
+    reference, intentId, method, waiting: method === 'mobile_money',
+    url: method === 'card' ? redirect : (typeof returnUrlFor === 'function' ? returnUrlFor(reference) : null),
+    mode: String(credentials.apiKey).startsWith('sk_live_') ? 'live' : 'test',
+  };
 }
 
 /**
@@ -132,6 +242,18 @@ export async function refreshOptgatewayIntent(intent) {
       if (!activated.ok) return { status: 'incoherent', error: activated.error ?? 'Activation impossible.' };
       return { status: 'paye', alreadyConfirmed: Boolean(activated.alreadyConfirmed) };
     }
+    // Achat de document : confirmé par le même chemin que Monerails, après relecture OPT.
+    if (intent.invoice_id == null && stored.kind === RESOURCE_PURCHASE_KIND) {
+      const result = await confirmResourcePurchase(intent, payment);
+      return result.ok ? { status: 'paye', alreadyConfirmed: Boolean(result.alreadyConfirmed) }
+        : { status: 'incoherent', error: result.error };
+    }
+    // Frais d'inscription : dossier payé après relecture OPT.
+    if (intent.invoice_id == null && stored.kind === 'admission') {
+      const result = confirmAdmissionOptgateway(intent);
+      return result.ok ? { status: 'paye', alreadyConfirmed: Boolean(result.alreadyConfirmed) }
+        : { status: 'incoherent', error: result.error };
+    }
     const result = await confirmIntent(intentOf(intent.reference, intent.school_id), null, {
       id: payment.id, status: payment.status, amount: payment.amount, currency: payment.currency,
     });
@@ -140,6 +262,12 @@ export async function refreshOptgatewayIntent(intent) {
   if (['failed', 'expired', 'cancelled'].includes(payment.status)) {
     run("UPDATE payment_intents SET status = 'echec', payload = ?, updated_at = ? WHERE id = ? AND status = 'en_attente'",
       JSON.stringify({ ...stored, providerStatus: payment.status }).slice(0, 4000), now(), intent.id);
+    if (intent.invoice_id == null && stored.kind === RESOURCE_PURCHASE_KIND) {
+      failResourcePurchase(intent, { status: payment.status, failure_message: null });
+    }
+    if (intent.invoice_id == null && stored.kind === 'admission') {
+      failAdmissionOptgatewayPayment(stored.admissionId, intent.reference);
+    }
     return { status: 'echec' };
   }
   return { status: intent.status, providerStatus: payment.status };
