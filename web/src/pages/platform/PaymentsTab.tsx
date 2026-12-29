@@ -9,7 +9,7 @@ import {
   Badge, Button, Card, EmptyState, Field, Input, Select, SectionHead, StatCard, TableSkeleton,
 } from '../../components/ui';
 import { useToast } from '../../components/toast';
-import { formatNumber } from '../../lib/format';
+import { formatDate, formatNumber } from '../../lib/format';
 import { StaticText } from '../../components/static-text';
 import { PaymentGatewaysCard, type Gateway, type GatewayAdapter } from './PaymentGatewaysCard';
 
@@ -36,6 +36,7 @@ type Network = {
   gateways: Gateway[];
   adapters: GatewayAdapter[];
   withdrawal: { minMinor: number };
+  fxRate: { cdfPerUsd: number; setAt: string | null } | null;
 };
 
 const WITHDRAWAL_STATUS: Record<string, string> = {
@@ -49,6 +50,7 @@ export function PaymentsTab({ canWrite, canConfigure, currency = 'XAF' }: { canW
   const queryClient = useQueryClient();
   const { success, error: toastError } = useToast();
   const [minimum, setMinimum] = useState('');
+  const [fxInput, setFxInput] = useState('');
 
   const network = useQuery({
     queryKey: ['platform', 'payment-network'],
@@ -90,6 +92,16 @@ export function PaymentsTab({ canWrite, canConfigure, currency = 'XAF' }: { canW
     onError: (err) => toastError(err instanceof ApiError ? err.message : 'Enregistrement impossible.'),
   });
 
+  const saveFxRate = useMutation({
+    mutationFn: () => put('/platform/payment-network/fx-rate', { cdfPerUsd: Number(fxInput) }),
+    onSuccess: () => {
+      success('Taux CDF/USD enregistré.');
+      setFxInput('');
+      queryClient.invalidateQueries({ queryKey: ['platform', 'payment-network'] });
+    },
+    onError: (err) => toastError(err instanceof ApiError ? err.message : 'Enregistrement impossible.'),
+  });
+
   const decide = useMutation({
     mutationFn: ({ id, decision }: { id: string; decision: 'valider' | 'payer' | 'refuser' }) =>
       post(`/platform/withdrawals/${id}/decide`, { decision }),
@@ -108,6 +120,8 @@ export function PaymentsTab({ canWrite, canConfigure, currency = 'XAF' }: { canW
   const minimumValid = minimumNumber !== null && Number.isInteger(minimumNumber)
     && minimumNumber >= 0 && minimumNumber <= 10_000_000;
   const minimumChanged = minimumNumber !== null && minimumNumber !== network.data?.withdrawal.minMinor;
+  const fxNumber = fxInput.trim() ? Number(fxInput) : null;
+  const fxValid = fxNumber !== null && Number.isInteger(fxNumber) && fxNumber >= 100 && fxNumber <= 10_000;
   const reloadAll = () => { void network.refetch(); void withdrawals.refetch(); };
 
   return (
@@ -298,6 +312,34 @@ export function PaymentsTab({ canWrite, canConfigure, currency = 'XAF' }: { canW
               </Badge>
             </div>
           )}
+        </Card>
+
+        <Card className="payment-fx-card">
+          <SectionHead title={__snaT('Taux CDF / USD (RDC)')} action={<Landmark size={16} />} />
+          <p className="muted-xs payment-card-intro">
+            {__snaT('Ce taux, fixé par la plateforme, sert à afficher les frais en USD aux familles et à calculer le paiement en USD. Taux actuel :')}{' '}
+            {network.data?.fxRate
+              ? <>{__snaT('1 USD = {cdf} CDF', { cdf: formatNumber(network.data.fxRate.cdfPerUsd) })}{network.data.fxRate.setAt ? ` ${__snaT('(fixé le {date})', { date: formatDate(network.data.fxRate.setAt) })}` : ''}</>
+              : __snaT('non fixé : les montants restent en CDF et le paiement en USD est désactivé')}.
+          </p>
+          <div className="form-grid payment-policy-form">
+            <Field
+              label={__snaT('CDF pour 1 USD')}
+              hint={fxInput && !fxValid ? undefined : 'Nombre entier entre 100 et 10 000.'}
+              error={fxInput && !fxValid ? 'Saisissez un nombre entier entre 100 et 10 000.' : undefined}
+            >
+              <Input type="number" min={100} max={10_000} step={1} value={fxInput}
+                disabled={!canWrite || network.isLoading || network.isError}
+                aria-label={__snaT('Nouveau taux CDF pour 1 USD')}
+                onChange={(event) => setFxInput(event.target.value)}
+                placeholder={String(network.data?.fxRate?.cdfPerUsd ?? 2800)} />
+            </Field>
+          </div>
+          <Button variant="secondary" icon={Save} loading={saveFxRate.isPending}
+            disabled={!canWrite || !fxValid || network.isLoading || network.isError}
+            onClick={() => saveFxRate.mutate()}>
+            {__snaT('Enregistrer le taux')}
+          </Button>
         </Card>
 
         <Card className="payment-withdrawals-card">

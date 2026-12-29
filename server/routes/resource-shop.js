@@ -12,6 +12,7 @@ import { settingsOf } from '../finance.js';
 import { familyPaymentQuote, feeOperatorsFor } from '../monerailsFees.js';
 import { decimalsOf, fromMinor, toMinor } from '../money.js';
 import { collectionTarget } from '../paymentNetwork.js';
+import { cdfPerUsdRate } from '../fxRate.js';
 import {
   convertMajor, newOptReference, optgatewayCollectionOptions, refreshOptgatewayIntent, startOptgatewayCollection,
 } from '../optgatewayPayments.js';
@@ -596,10 +597,12 @@ router.get('/resources/:id/optgateway-quote', asyncHandler(async (req, res) => {
   const tenant = schoolTenant(schoolId);
   ensureOnlineCollection(schoolId);
   const options = requireOptgatewayRdc(tenant);
+  const rate = cdfPerUsdRate();
   res.json({
-    options,
+    options: { ...options, usd: Boolean(rate) },
+    rate: rate ? { cdfPerUsd: rate.cdfPerUsd, setAt: rate.setAt } : null,
     prices: {
-      USD: optgatewayPriceFor(resource, tenant, 'card', 'USD').amountMajor,
+      USD: rate ? optgatewayPriceFor(resource, tenant, 'card', 'USD').amountMajor : null,
       CDF: optgatewayPriceFor(resource, tenant, 'mobile_money', null).amountMajor,
     },
   });

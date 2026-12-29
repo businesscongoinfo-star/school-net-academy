@@ -341,7 +341,8 @@ const FEE_LABELS: Record<string, string> = {
 /** Paiement des frais de test en RDC : OPT Gateway (carte USD ou CDF, mobile money CDF). */
 type OptgatewayOnline = {
   available: boolean; rdc?: boolean; reason?: string;
-  optgateway?: { card: boolean; mobileMoney: boolean; prices: { CDF: number; USD: number } };
+  optgateway?: { card: boolean; mobileMoney: boolean; prices: { CDF: number; USD: number | null };
+    rate?: { cdfPerUsd: number; setAt: string | null } | null };
 };
 
 function OptgatewayFee({
@@ -351,9 +352,12 @@ function OptgatewayFee({
   online: OptgatewayOnline; onPaid?: () => void;
 }) {
   const __snaLanguage = useLanguageForStaticUI();
-  const __snaT = (text: string) => translateStaticUI(__snaLanguage, text);
+  const __snaT = (text: string, values?: Readonly<Record<string, string | number>>) => translateStaticUI(__snaLanguage, text, values);
   const og = online.optgateway;
-  const [method, setMethod] = useState<'card_usd' | 'card_cdf' | 'mobile_money'>(og?.card ? 'card_usd' : 'mobile_money');
+  const usdAvailable = og?.prices.USD != null;
+  const [chosen, setMethod] = useState<'card_usd' | 'card_cdf' | 'mobile_money'>(og?.card ? 'card_usd' : 'mobile_money');
+  // Sans taux plateforme, le paiement USD n'existe pas : on bascule sur la carte en CDF.
+  const method = chosen === 'card_usd' && !usdAvailable ? 'card_cdf' : chosen;
   const [phone, setPhone] = useState('');
   const [reference, setReference] = useState<string | null>(null);
   const [message, setMessage] = useState<string | null>(null);
@@ -361,6 +365,7 @@ function OptgatewayFee({
   const usd = og?.prices.USD ?? 0;
   const cdf = og?.prices.CDF ?? amount;
   const shownAmount = method === 'card_usd' ? `${formatNumber(usd)} USD` : `${formatNumber(cdf)} CDF`;
+  const rate = og?.rate ?? null;
 
   const pay = useMutation({
     mutationFn: () => post<{ ok: boolean; reference: string; url?: string | null; waiting?: boolean; message: string }>(
@@ -420,8 +425,9 @@ function OptgatewayFee({
     <div className="pub-fee">
       <div className="pub-fee-head">
         <Wallet size={16} />
-        <strong>{formatNumber(usd || amount)} USD</strong>
-        <span className="tiny muted">{`(${formatNumber(cdf)} CDF)`}</span>
+        {usdAvailable
+          ? <><strong>{formatNumber(usd)} USD</strong><span className="tiny muted">{`(${formatNumber(cdf)} CDF)`}</span></>
+          : <strong>{formatNumber(cdf)} CDF</strong>}
         <span className={status === 'paye' ? 'pub-status open' : 'pub-status closed'}><StaticText source={FEE_LABELS[status] ?? status} /></span>
       </div>
       {note && <p className="small muted" style={{ margin: '2px 0 0' }}>{note}</p>}
@@ -430,10 +436,11 @@ function OptgatewayFee({
       ) : (
         <>
           <p className="tiny muted">{<StaticText source={"Paiement sécurisé par OPT Gateway. Le dossier est marqué payé seulement après confirmation."} />}</p>
+          {rate && <p className="tiny muted">{__snaT('Taux de la plateforme : 1 USD = {cdf} CDF', { cdf: formatNumber(rate.cdfPerUsd) })}</p>}
           <div className="pub-fee-grid">
             <Field label={<StaticText source={"Mode de paiement"} />}>
               <Select value={method} onChange={(event) => setMethod(event.target.value as typeof method)} disabled={Boolean(reference)}>
-                {og?.card && <option value="card_usd">{__snaT('Carte bancaire · USD')}</option>}
+                {og?.card && usdAvailable && <option value="card_usd">{__snaT('Carte bancaire · USD')}</option>}
                 {og?.card && <option value="card_cdf">{__snaT('Carte bancaire · CDF')}</option>}
                 {og?.mobileMoney && <option value="mobile_money">{__snaT('Mobile Money · CDF')}</option>}
               </Select>
@@ -471,7 +478,8 @@ function FeePanel({
   token: string; amount: number; currency: string; status: string; note?: string | null;
   online?: {
     available: boolean; rdc?: boolean; provider?: string; reason?: string;
-    optgateway?: { card: boolean; mobileMoney: boolean; prices: { CDF: number; USD: number } };
+    optgateway?: { card: boolean; mobileMoney: boolean; prices: { CDF: number; USD: number | null };
+      rate?: { cdfPerUsd: number; setAt: string | null } | null };
     operators?: { code: string; label: string; collectionBps: number; payoutBps: number; source: string }[];
   } | null;
   onPaid?: () => void;
