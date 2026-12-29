@@ -2479,7 +2479,7 @@ router.put('/payment-network/country', requirePlatform('owner', 'manager'), asyn
 
 /** Taux CDF pour 1 USD (RDC) : affichage des montants en USD et calcul du paiement en USD. */
 router.put('/payment-network/fx-rate', requirePlatform('owner', 'manager', 'finance'), asyncHandler(async (req, res) => {
-  const data = parseBody(z.object({ cdfPerUsd: z.coerce.number().min(100).max(10000) }), req.body);
+  const data = parseBody(z.object({ cdfPerUsd: z.coerce.number().int().min(100).max(10000) }), req.body);
   const before = cdfPerUsdRate();
   const after = setCdfPerUsdRate({ rate: data.cdfPerUsd, userId: req.user?.id ?? null });
   recordAudit({ req, action: 'plateforme.taux_cdf_usd', entity: 'payment_network', before, after });
