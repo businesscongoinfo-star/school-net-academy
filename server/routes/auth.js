@@ -160,7 +160,7 @@ function recordLogin(user, req, status, method = 'mot de passe') {
   void writeLoginJournal({
     user,
     email: user?.email,
-    ip: String(req.headers['x-forwarded-for'] ?? req.ip ?? '').split(',')[0].trim().slice(0, 60),
+    ip: String(req.ip ?? req.socket?.remoteAddress ?? '').slice(0, 60),
     userAgent: String(req.headers['user-agent'] ?? '').slice(0, 180),
     status,
     method,
@@ -1096,14 +1096,29 @@ router.get('/oauth/:provider/callback', asyncHandler(async (req, res) => {
 router.patch('/profile', requireAuth, asyncHandler(async (req, res) => {
   const data = parseBody(z.object({
     name: z.string().min(2, 'Nom trop court.').max(80).optional(),
-    email: z.string().min(5).max(160).optional(),
+    email: z.string().email('Adresse e-mail invalide.').max(160).optional(),
     phone: z.string().max(40).nullable().optional(),
     title: z.string().max(80).nullable().optional(),
+    // Exigé uniquement quand l'adresse du compte change (voir ci-dessous).
+    currentPassword: z.string().max(200).optional(),
   }), req.body);
 
   if (data.email) {
-    const existing = get('SELECT id FROM users WHERE lower(email) = ? AND id <> ?', data.email.toLowerCase(), req.user.id);
-    if (existing) throw badRequest('Cette adresse e-mail est déjà utilisée.');
+    const nextEmail = data.email.toLowerCase().trim();
+    const current = get('SELECT email, password_hash FROM users WHERE id = ?', req.user.id);
+    const changing = nextEmail !== String(current?.email ?? '').toLowerCase().trim();
+    if (changing) {
+      // L'adresse du compte est un facteur d'identité et de récupération : la
+      // changer exige le mot de passe actuel, sinon une session volée suffisait
+      // à détourner le compte (puis « mot de passe oublié » sur la nouvelle adresse).
+      if (!data.currentPassword || !verifyPassword(data.currentPassword, current?.password_hash)) {
+        throw badRequest('Saisissez votre mot de passe actuel pour changer l’adresse e-mail du compte.');
+      }
+      if (get('SELECT id FROM users WHERE lower(email) = ? AND id <> ?', nextEmail, req.user.id)) {
+        throw badRequest('Cette adresse e-mail est déjà utilisée.');
+      }
+    }
+    data.email = nextEmail;
   }
 
   const fields = [];
@@ -1149,13 +1164,20 @@ router.post('/password', requireAuth, asyncHandler(async (req, res) => {
   }
   const { hashPassword } = await import('../auth.js');
   run('UPDATE users SET password_hash = ?, must_change_password = 0, updated_at = ? WHERE id = ?', hashPassword(data.newPassword), now(), req.user.id);
+  // Un changement de mot de passe doit fermer les autres sessions : sinon, une
+  // session volée restait valide alors même que la victime change son mot de
+  // passe. On incrémente l'époque (révoque tous les jetons) puis on reconduit
+  // l'onglet courant avec un cookie frais.
+  const epoch = revokeAllSessions(req.user.id);
+  const { token, expiresAt } = createSession(req.user.id, epoch);
+  res.setHeader('Set-Cookie', sessionCookie(token));
   if (supabaseAuthEnabled) {
     const authId = await syncAuthUser({ email: req.user.email, password: data.newPassword, name: req.user.name }).catch(() => null);
     if (authId) await updateAuthPassword(authId, data.newPassword);
   }
   await persistCredentialChange();
   await sendMail({ to: req.user.email, kind: 'securite', ...passwordChangedEmail({ name: req.user.name }) });
-  res.json({ ok: true });
+  res.json({ ok: true, expiresAt });
 }));
 
 

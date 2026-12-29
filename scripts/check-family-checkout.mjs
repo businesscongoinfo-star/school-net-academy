@@ -1567,43 +1567,55 @@ try {
   const publicPricing = (await request('/api/content')).json.content.pricing.plans;
   // Le site public n'expose plus aucun montant d'abonnement (tarifs dans l'espace privé).
   for (const plan of publicPricing) assert.equal(Object.hasOwn(plan, 'price'), false, 'aucun montant d’abonnement sur le site public');
-  const publicCatalog = await request('/api/platform/catalog?currency=CDF');
+  const publicCatalog = await request('/api/platform/catalog?currency=KES');
   for (const plan of publicCatalog.json.plans) {
     assert.equal(Object.hasOwn(plan, 'localPrice'), false, 'le catalogue public n’affiche pas de prix');
     assert.equal(Object.hasOwn(plan, 'priceFcfa'), false);
   }
   assert.deepEqual(publicCatalog.json.plans.map((plan) => plan.id), ['essentiel', 'pro'],
     'le catalogue public ne propose que les offres Essentiel et Pro');
-  const universityAdminCatalog = await api(superAdmin, 'GET', '/api/platform/catalog/admin?currency=CDF');
+  const universityAdminCatalog = await api(superAdmin, 'GET', '/api/platform/catalog/admin?currency=KES');
   assert.equal(universityAdminCatalog.plans.find((plan) => plan.id === 'universite').priceFcfa, 2_000_000);
-  assert.equal(universityAdminCatalog.plans.find((plan) => plan.id === 'universite').localPrice, 9_600_000);
+  assert.equal(universityAdminCatalog.plans.find((plan) => plan.id === 'universite').localPrice, 440_000);
   const mrrBeforeSubscriptionScenarios = (await api(superAdmin, 'GET', '/api/platform/overview')).kpis.mrr;
-  const cdfSignup = await request('/api/platform/signup', { method: 'POST', body: {
-    schoolName: `École CDF ${subscriptionSuffix}`, kind: 'ecole', country: 'RD Congo', countryCode: 'CD', currency: 'CDF',
-    adminName: 'Direction CDF', email: `cdf.subscription.${subscriptionSuffix}@example.test`, password: 'cdf-test-12345',
+  const kesSignup = await request('/api/platform/signup', { method: 'POST', body: {
+    schoolName: `École KES ${subscriptionSuffix}`, kind: 'ecole', country: 'Kenya', countryCode: 'KE', currency: 'KES',
+    adminName: 'Direction KES', email: `kes.subscription.${subscriptionSuffix}@example.test`, password: 'kes-test-12345',
     plan: 'essentiel', payNow: true,
   } });
-  assert.equal(cdfSignup.status, 201, cdfSignup.text);
+  assert.equal(kesSignup.status, 201, kesSignup.text);
   // L'inscription publique ne lance plus de paiement, même si l'ancien champ payNow est envoyé.
-  assert.equal(cdfSignup.json.checkoutUrl, null, 'l’inscription publique n’ouvre aucune session de paiement');
-  assert.equal(cdfSignup.json.checkoutError, null);
+  assert.equal(kesSignup.json.checkoutUrl, null, 'l’inscription publique n’ouvre aucune session de paiement');
+  assert.equal(kesSignup.json.checkoutError, null);
   // Le paiement en ligne de l'abonnement se fait depuis l'espace privé de l'établissement.
   wrapNextCheckoutResponse = true;
-  const cdfCheckout = await request('/api/platform/billing/checkout', { method: 'POST', cookie: cdfSignup.cookie, body: { plan: 'essentiel' } });
-  assert.equal(cdfCheckout.status, 201, cdfCheckout.text);
-  assert.match(cdfCheckout.json.url, /^https:\/\/testmode\.monerails\.com\/c\//,
+  const kesCheckout = await request('/api/platform/billing/checkout', { method: 'POST', cookie: kesSignup.cookie, body: { plan: 'essentiel' } });
+  assert.equal(kesCheckout.status, 201, kesCheckout.text);
+  assert.match(kesCheckout.json.url, /^https:\/\/testmode\.monerails\.com\/c\//,
     'une session enveloppée dans data.object est normalisée et son URL validée');
-  const cdfBilling = await api(cdfSignup.cookie, 'GET', '/api/platform/billing');
-  assert.equal(cdfBilling.plans.find((plan) => plan.id === 'essentiel').localPrice, 81_600,
+  // Garde RDC : les encaissements en ligne de la RDC passent par OPT Gateway, jamais
+  // par Monerails. Le flux OPT complet (carte/mobile, webhook, conversion USD-CDF) est
+  // couvert par scripts/check-optgateway-subscription.mjs ; ici on vérifie seulement que
+  // la route Monerails refuse une école de RDC et renvoie vers OPT Gateway.
+  const rdcSignup = await request('/api/platform/signup', { method: 'POST', body: {
+    schoolName: `École RDC ${subscriptionSuffix}`, kind: 'ecole', country: 'RD Congo', countryCode: 'CD', currency: 'CDF',
+    adminName: 'Direction RDC', email: `rdc.subscription.${subscriptionSuffix}@example.test`, password: 'rdc-test-12345',
+  } });
+  assert.equal(rdcSignup.status, 201, rdcSignup.text);
+  const rdcCheckout = await request('/api/platform/billing/checkout', { method: 'POST', cookie: rdcSignup.cookie, body: { plan: 'essentiel' } });
+  assert.equal(rdcCheckout.status, 400, rdcCheckout.text);
+  assert.match(rdcCheckout.text, /OPT Gateway/, 'la RDC est renvoyée vers OPT Gateway, pas vers Monerails');
+  const kesBilling = await api(kesSignup.cookie, 'GET', '/api/platform/billing');
+  assert.equal(kesBilling.plans.find((plan) => plan.id === 'essentiel').localPrice, 3_740,
     'la facturation de l’école reprend le tarif CMS converti');
-  assert.equal(cdfBilling.plans.find((plan) => plan.id === 'pro').localPrice, 225_600);
-  const billingUniversity = cdfBilling.plans.find((plan) => plan.id === 'universite');
+  assert.equal(kesBilling.plans.find((plan) => plan.id === 'pro').localPrice, 10_340);
+  const billingUniversity = kesBilling.plans.find((plan) => plan.id === 'universite');
   assert.equal(billingUniversity.manualOnly, true);
   for (const field of ['priceFcfa', 'price', 'localPrice', 'localCurrency']) {
     assert.equal(Object.hasOwn(billingUniversity, field), false, `la facturation publique ne divulgue pas le prix Université (${field})`);
   }
   const offlineProPayment = await request('/api/platform/billing/pay', {
-    method: 'POST', cookie: cdfSignup.cookie, body: { plan: 'pro', method: 'virement' },
+    method: 'POST', cookie: kesSignup.cookie, body: { plan: 'pro', method: 'virement' },
   });
   assert.equal(offlineProPayment.status, 202, offlineProPayment.text);
   const billingTicketDb = openTestDb();
@@ -1611,82 +1623,82 @@ try {
     .get(offlineProPayment.json.ticketId);
   const billingMessage = billingTicketDb.prepare('SELECT body FROM support_messages WHERE ticket_id = ?')
     .get(offlineProPayment.json.ticketId);
-  assert(billingTicket.subject.includes('225') && billingTicket.subject.includes('600 CDF par mois'),
+  assert(billingTicket.subject.replace(/\s/g, '').includes('10340KESparmois'),
     'le ticket hors ligne reprend le prix Pro CMS converti dans la devise de l’école');
   assert(billingMessage.body.includes('47000 FCFA par mois'),
     'le message hors ligne enregistre le tarif FCFA modifié par l’administration');
   billingTicketDb.close();
-  const cdfSubscriptionCall = collectionCalls.at(-1);
-  assert.equal(cdfSubscriptionCall.body.amount, 8_160_000, 'le nouveau tarif Essentiel de 17 000 XAF devient 81 600 CDF puis 8 160 000 centimes');
-  assert.equal(cdfSubscriptionCall.body.currency, 'CDF');
-  assert.equal(cdfSubscriptionCall.body.metadata.months, '1');
-  assert.equal(cdfSubscriptionCall.body.client_reference, cdfCheckout.json.reference);
-  assert.equal(cdfSubscriptionCall.idempotencyKey, cdfCheckout.json.reference);
-  const cdfReference = cdfCheckout.json.reference;
-  const cdfSession = [...checkoutSessions.values()].find((item) => item.client_reference === cdfReference);
-  assert(cdfSession);
+  const kesSubscriptionCall = collectionCalls.at(-1);
+  assert.equal(kesSubscriptionCall.body.amount, 374_000, 'le tarif Essentiel de 17 000 XAF devient 3 740 KES puis 374 000 unités mineures');
+  assert.equal(kesSubscriptionCall.body.currency, 'KES');
+  assert.equal(kesSubscriptionCall.body.metadata.months, '1');
+  assert.equal(kesSubscriptionCall.body.client_reference, kesCheckout.json.reference);
+  assert.equal(kesSubscriptionCall.idempotencyKey, kesCheckout.json.reference);
+  const kesReference = kesCheckout.json.reference;
+  const kesSession = [...checkoutSessions.values()].find((item) => item.client_reference === kesReference);
+  assert(kesSession);
   cmsPricing.plans.find((plan) => plan.id === 'essentiel').price = 19_000;
   await api(superAdmin, 'PUT', '/api/platform/content', { pricing: cmsPricing });
-  const pendingCdfState = await request(`/api/public/subscription/${encodeURIComponent(cdfReference)}`);
-  assert.equal(pendingCdfState.json.status, 'en_attente');
-  const badCdfAmount = await signedWebhook('checkout.session.completed', {
-    id: cdfSession.id, client_reference: cdfReference, status: 'complete', amount: 81_600, currency: 'CDF',
+  const pendingKesState = await request(`/api/public/subscription/${encodeURIComponent(kesReference)}`);
+  assert.equal(pendingKesState.json.status, 'en_attente');
+  const badKesAmount = await signedWebhook('checkout.session.completed', {
+    id: kesSession.id, client_reference: kesReference, status: 'complete', amount: 3_740, currency: 'KES',
   });
-  assert.equal(badCdfAmount.status, 400, 'le webhook rejette le montant majeur au lieu des centimes attendus');
-  const badCdfCurrency = await signedWebhook('checkout.session.completed', {
-    id: cdfSession.id, client_reference: cdfReference, status: 'complete', amount: 8_160_000, currency: 'XAF',
+  assert.equal(badKesAmount.status, 400, 'le webhook rejette le montant majeur au lieu des centimes attendus');
+  const badKesCurrency = await signedWebhook('checkout.session.completed', {
+    id: kesSession.id, client_reference: kesReference, status: 'complete', amount: 374_000, currency: 'XAF',
   });
-  assert.equal(badCdfCurrency.status, 400, 'le webhook rejette une devise différente');
-  const badCdfReference = await signedWebhook('checkout.session.completed', {
-    id: cdfSession.id, client_reference: cdfReference, status: 'complete', amount: 8_160_000, currency: 'CDF',
+  assert.equal(badKesCurrency.status, 400, 'le webhook rejette une devise différente');
+  const badKesReference = await signedWebhook('checkout.session.completed', {
+    id: kesSession.id, client_reference: kesReference, status: 'complete', amount: 374_000, currency: 'KES',
     metadata: { kind: 'subscription', reference: 'ABO-OTHER' },
   });
-  assert.equal(badCdfReference.status, 400, 'les références client et metadata doivent correspondre');
-  const badCdfSession = await signedWebhook('checkout.session.completed', {
-    id: 'wrong-session', client_reference: cdfReference, status: 'complete', amount: 8_160_000, currency: 'CDF',
+  assert.equal(badKesReference.status, 400, 'les références client et metadata doivent correspondre');
+  const badKesSession = await signedWebhook('checkout.session.completed', {
+    id: 'wrong-session', client_reference: kesReference, status: 'complete', amount: 374_000, currency: 'KES',
   });
-  assert.equal(badCdfSession.status, 400, 'le webhook doit correspondre à la session enregistrée');
-  assert.equal((await request(`/api/public/subscription/${encodeURIComponent(cdfReference)}`)).json.status, 'en_attente',
+  assert.equal(badKesSession.status, 400, 'le webhook doit correspondre à la session enregistrée');
+  assert.equal((await request(`/api/public/subscription/${encodeURIComponent(kesReference)}`)).json.status, 'en_attente',
     'un événement incohérent ne modifie pas l’état de l’abonnement');
-  const validCdfWebhook = await signedWebhook('checkout.session.completed', {
-    id: cdfSession.id, client_reference: cdfReference, status: 'complete', amount: 8_160_000, currency: 'CDF',
-    metadata: { kind: 'subscription', reference: cdfReference },
+  const validKesWebhook = await signedWebhook('checkout.session.completed', {
+    id: kesSession.id, client_reference: kesReference, status: 'complete', amount: 374_000, currency: 'KES',
+    metadata: { kind: 'subscription', reference: kesReference },
   });
-  assert.equal(validCdfWebhook.status, 200, validCdfWebhook.text);
-  const duplicateCdfWebhook = await signedWebhook('checkout.session.completed', {
-    id: cdfSession.id, status: 'complete',
-    payment: { amount: 8_160_000, currency: 'CDF' },
-    metadata: { kind: 'subscription', client_reference: cdfReference },
+  assert.equal(validKesWebhook.status, 200, validKesWebhook.text);
+  const duplicateKesWebhook = await signedWebhook('checkout.session.completed', {
+    id: kesSession.id, status: 'complete',
+    payment: { amount: 374_000, currency: 'KES' },
+    metadata: { kind: 'subscription', client_reference: kesReference },
   });
-  assert.equal(duplicateCdfWebhook.status, 200, 'metadata.client_reference et les montants dans payment sont rapprochés');
-  assert.equal(duplicateCdfWebhook.json.alreadyConfirmed, true, 'un webhook valide rejoué reste idempotent');
-  const cdfDb = openTestDb();
-  const cdfTenant = cdfDb.prepare('SELECT id, paid_until FROM tenants WHERE lower(email) = lower(?)')
-    .get(`cdf.subscription.${subscriptionSuffix}@example.test`);
-  const cdfSub = cdfDb.prepare('SELECT amount, amount_fcfa, currency, period_start, period_end FROM subscriptions WHERE tenant_id = ?')
-    .get(cdfTenant.id);
-  assert.equal(cdfSub.amount, 81_600, 'l’historique reste exprimé en unités majeures CDF selon le nouveau tarif');
-  assert.equal(cdfSub.amount_fcfa, 17_000);
-  assert.equal(cdfSub.currency, 'CDF');
-  assert.equal(cdfDb.prepare('SELECT COUNT(*) AS count FROM subscriptions WHERE tenant_id = ?').get(cdfTenant.id).count, 1);
-  const cdfMonthDays = (Date.parse(cdfSub.period_end) - Date.parse(cdfSub.period_start)) / 86_400_000;
-  assert(cdfMonthDays >= 27 && cdfMonthDays <= 32, 'un abonnement Essentiel paie un mois et ouvre un mois');
-  cdfDb.close();
-  assert.equal(cdfSub.amount_fcfa, 17_000,
+  assert.equal(duplicateKesWebhook.status, 200, 'metadata.client_reference et les montants dans payment sont rapprochés');
+  assert.equal(duplicateKesWebhook.json.alreadyConfirmed, true, 'un webhook valide rejoué reste idempotent');
+  const kesDb = openTestDb();
+  const kesTenant = kesDb.prepare('SELECT id, paid_until FROM tenants WHERE lower(email) = lower(?)')
+    .get(`kes.subscription.${subscriptionSuffix}@example.test`);
+  const kesSub = kesDb.prepare('SELECT amount, amount_fcfa, currency, period_start, period_end FROM subscriptions WHERE tenant_id = ?')
+    .get(kesTenant.id);
+  assert.equal(kesSub.amount, 3_740, 'l’historique reste exprimé en unités majeures KES selon le nouveau tarif');
+  assert.equal(kesSub.amount_fcfa, 17_000);
+  assert.equal(kesSub.currency, 'KES');
+  assert.equal(kesDb.prepare('SELECT COUNT(*) AS count FROM subscriptions WHERE tenant_id = ?').get(kesTenant.id).count, 1);
+  const kesMonthDays = (Date.parse(kesSub.period_end) - Date.parse(kesSub.period_start)) / 86_400_000;
+  assert(kesMonthDays >= 27 && kesMonthDays <= 32, 'un abonnement Essentiel paie un mois et ouvre un mois');
+  kesDb.close();
+  assert.equal(kesSub.amount_fcfa, 17_000,
     'une intention en attente conserve le tarif du checkout même si le CMS change avant le webhook');
   cmsPricing.plans.find((plan) => plan.id === 'essentiel').price = 17_000;
   await api(superAdmin, 'PUT', '/api/platform/content', { pricing: cmsPricing });
 
-  const universityPublicCatalogResponse = await request('/api/platform/catalog?currency=CDF');
+  const universityPublicCatalogResponse = await request('/api/platform/catalog?currency=KES');
   assert.deepEqual(universityPublicCatalogResponse.json.plans.map((item) => item.id), ['essentiel', 'pro'],
     'le catalogue public ne propose que les offres Essentiel et Pro');
-  const universityCdfSuffix = `university-cdf-${subscriptionSuffix}`;
-  const deniedUniversityEmail = `${universityCdfSuffix}@example.test`;
+  const universityKesSuffix = `university-kes-${subscriptionSuffix}`;
+  const deniedUniversityEmail = `${universityKesSuffix}@example.test`;
   const collectionCountBeforeUniversitySignup = collectionCalls.length;
   const universityPublicSignup = await request('/api/platform/signup', { method: 'POST', body: {
-    schoolName: `Université RDC ${subscriptionSuffix}`, kind: 'universite', institutionType: 'universite',
-    country: 'RD Congo', countryCode: 'CD', currency: 'CDF',
-    adminName: 'Direction Université RDC', email: deniedUniversityEmail, password: 'cdf-university-12345',
+    schoolName: `Université Kenya ${subscriptionSuffix}`, kind: 'universite', institutionType: 'universite',
+    country: 'Kenya', countryCode: 'KE', currency: 'KES',
+    adminName: 'Direction Université Kenya', email: deniedUniversityEmail, password: 'kes-university-12345',
     plan: 'universite', payNow: true,
   } });
   assert.equal(universityPublicSignup.status, 400, universityPublicSignup.text);
@@ -1694,8 +1706,8 @@ try {
   assert.equal(universityPublicSignup.cookie, '', 'aucune session n’est créée pour une inscription universitaire refusée');
   const universityPlanSpoof = await request('/api/platform/signup', { method: 'POST', body: {
     schoolName: `Université sans offre ${subscriptionSuffix}`, kind: 'universite', institutionType: 'universite',
-    country: 'RD Congo', countryCode: 'CD', currency: 'CDF',
-    adminName: 'Direction Université RDC', email: `plan-spoof-${universityCdfSuffix}@example.test`, password: 'cdf-university-12345',
+    country: 'Kenya', countryCode: 'KE', currency: 'KES',
+    adminName: 'Direction Université Kenya', email: `plan-spoof-${universityKesSuffix}@example.test`, password: 'kes-university-12345',
     plan: 'pro', payNow: true,
   } });
   assert.equal(universityPlanSpoof.status, 400, universityPlanSpoof.text,
@@ -1707,7 +1719,7 @@ try {
       schoolName: `${label} public ${subscriptionSuffix}`, kind: 'ecole', institutionType,
       country: 'Congo-Brazzaville', countryCode: 'CG', currency: 'XAF',
       adminName: 'Direction Enseignement Supérieur',
-      email: `${institutionType}-${universityCdfSuffix}@example.test`, password: 'higher-education-12345',
+      email: `${institutionType}-${universityKesSuffix}@example.test`, password: 'higher-education-12345',
       plan: 'pro', payNow: true,
     } });
     assert.equal(higherEducationSignup.status, 400, higherEducationSignup.text,
@@ -1718,10 +1730,10 @@ try {
   assert.equal(collectionCalls.length, collectionCountBeforeUniversitySignup,
     'aucun compte universitaire ni paiement public n’est créé depuis le parcours public');
   // Le support ouvre l’espace via l’interface interne, sans paiement public.
-  const universityManualEmail = `university-manual-${universityCdfSuffix}@example.test`;
+  const universityManualEmail = `university-manual-${universityKesSuffix}@example.test`;
   const universityCreatedBySupport = await api(superAdmin, 'POST', '/api/platform/tenants', {
-    name: `Université RDC ${subscriptionSuffix}`, kind: 'universite', institutionType: 'universite',
-    country: 'RD Congo', countryCode: 'CD', currency: 'CDF', ownerName: 'Direction Université RDC',
+    name: `Université Kenya ${subscriptionSuffix}`, kind: 'universite', institutionType: 'universite',
+    country: 'Kenya', countryCode: 'KE', currency: 'KES', ownerName: 'Direction Université Kenya',
     email: universityManualEmail, plan: 'universite', sendEmail: false,
   }, 201);
   const universityTenant = universityCreatedBySupport.tenant;
@@ -1759,7 +1771,7 @@ try {
 
   const activeCheckoutCount = collectionCalls.length;
   const duplicateRenewal = await request('/api/platform/billing/checkout', {
-    method: 'POST', cookie: cdfSignup.cookie, body: { plan: 'pro', months: 3 },
+    method: 'POST', cookie: kesSignup.cookie, body: { plan: 'pro', months: 3 },
   });
   assert.equal(duplicateRenewal.status, 409, duplicateRenewal.text);
   assert.match(duplicateRenewal.text, /abonnement est déjà actif/i);
@@ -1768,7 +1780,7 @@ try {
 
   const threeMonthEmail = `three-month-${subscriptionSuffix}@example.test`;
   const threeMonthSignup = await request('/api/platform/signup', { method: 'POST', body: {
-    schoolName: `École trois mois ${subscriptionSuffix}`, kind: 'ecole', country: 'RD Congo', countryCode: 'CD', currency: 'CDF',
+    schoolName: `École trois mois ${subscriptionSuffix}`, kind: 'ecole', country: 'Kenya', countryCode: 'KE', currency: 'KES',
     adminName: 'Direction Trois Mois', email: threeMonthEmail, password: 'three-month-12345',
     plan: 'pro', payNow: false,
   } });
@@ -1778,8 +1790,8 @@ try {
   });
   assert.equal(threeMonthCheckout.status, 201, threeMonthCheckout.text);
   const threeMonthCall = collectionCalls.at(-1);
-  assert.equal(threeMonthCall.body.amount, 67_680_000, 'le nouveau tarif Pro de 47 000 FCFA pour trois mois devient 676 800 CDF puis 67 680 000 centimes');
-  assert.equal(threeMonthCall.body.currency, 'CDF');
+  assert.equal(threeMonthCall.body.amount, 3_102_000, 'le tarif Pro de 47 000 FCFA pour trois mois devient 31 020 KES puis 3 102 000 unités mineures');
+  assert.equal(threeMonthCall.body.currency, 'KES');
   assert.equal(threeMonthCall.body.metadata.months, '3');
   assert.match(threeMonthCall.body.description, /3 mois/);
   const threeMonthSession = [...checkoutSessions.values()].find((item) => item.client_reference === threeMonthCheckout.json.reference);
@@ -1794,9 +1806,9 @@ try {
     .get(threeMonthEmail);
   const renewal = renewalDb.prepare('SELECT amount, amount_fcfa, currency, period_start, period_end FROM subscriptions WHERE tenant_id = ? ORDER BY created_at DESC LIMIT 1')
     .get(threeMonthTenant.id);
-  assert.equal(renewal.amount, 676_800);
+  assert.equal(renewal.amount, 31_020);
   assert.equal(renewal.amount_fcfa, 141_000);
-  assert.equal(renewal.currency, 'CDF');
+  assert.equal(renewal.currency, 'KES');
   const renewalDays = (Date.parse(renewal.period_end) - Date.parse(renewal.period_start)) / 86_400_000;
   assert(renewalDays >= 89 && renewalDays <= 93, 'un paiement de trois mois ouvre bien une période de trois mois');
   assert.equal(threeMonthTenant.paid_until, renewal.period_end);
@@ -1807,16 +1819,16 @@ try {
     { plan: 'universite', months: 1, method: 'especes', amount: null });
   assert.equal(manualAnnualActivation.subscription.months, 12,
     'l’activation manuelle impose bien l’engagement annuel');
-  assert.equal(manualAnnualActivation.subscription.amount, 9_600_000,
-    'l’activation manuelle convertit le tarif interne de 2 000 000 FCFA en CDF');
-  assert.equal(manualAnnualActivation.subscription.currency, 'CDF');
+  assert.equal(manualAnnualActivation.subscription.amount, 440_000,
+    'l’activation manuelle convertit le tarif interne de 2 000 000 FCFA en KES');
+  assert.equal(manualAnnualActivation.subscription.currency, 'KES');
   const manualAnnualDb = openTestDb();
   const manualAnnualSubscription = manualAnnualDb.prepare(
     'SELECT amount, amount_fcfa, currency, period_start, period_end FROM subscriptions WHERE tenant_id = ? ORDER BY created_at DESC LIMIT 1',
   ).get(universityTenant.id);
-  assert.equal(manualAnnualSubscription.amount, 9_600_000);
+  assert.equal(manualAnnualSubscription.amount, 440_000);
   assert.equal(manualAnnualSubscription.amount_fcfa, 2_000_000);
-  assert.equal(manualAnnualSubscription.currency, 'CDF');
+  assert.equal(manualAnnualSubscription.currency, 'KES');
   const manualAnnualDays = (Date.parse(manualAnnualSubscription.period_end)
     - Date.parse(manualAnnualSubscription.period_start)) / 86_400_000;
   assert(manualAnnualDays >= 364 && manualAnnualDays <= 367,

@@ -231,7 +231,7 @@ router.post('/join', asyncHandler(async (req, res) => {
   const school = get('SELECT * FROM tenants WHERE id=?', data.schoolId);
   if (!isListed(school)) throw notFound("Cet établissement n'est pas disponible dans l'annuaire.");
 
-  const ip = String(req.headers['x-forwarded-for'] ?? '').split(',')[0].trim() || req.ip || 'inconnu';
+  const ip = req.ip || req.socket?.remoteAddress || 'inconnu';
   if (!rateLimit(`join:${ip}`)) {
     throw badRequest('Trop de demandes depuis cette connexion. Réessayez dans une heure.');
   }
@@ -409,7 +409,7 @@ router.get('/subscription/:reference', asyncHandler(async (req, res) => {
 const confirms = new Map();
 
 router.post('/subscription/:reference/confirm', asyncHandler(async (req, res) => {
-  const ip = (req.headers['x-forwarded-for'] || '').split(',')[0].trim() || req.ip || 'inconnu';
+  const ip = req.ip || req.socket?.remoteAddress || 'inconnu';
   const key = `${ip}:${req.params.reference}`;
   const nowMs = Date.now();
   const record = confirms.get(key) ?? { count: 0, since: nowMs };
@@ -535,7 +535,7 @@ router.post('/schools/:id/admissions', asyncHandler(async (req, res) => {
   if (Number(tenant.admissions_open ?? 1) === 0) {
     throw badRequest(`${tenant.name} ne prend pas de demande en ligne pour le moment.`);
   }
-  const ip = (req.headers['x-forwarded-for'] || '').split(',')[0].trim() || req.ip || 'inconnu';
+  const ip = req.ip || req.socket?.remoteAddress || 'inconnu';
   if (!rateLimit(`${ip}:${req.params.id}`)) {
     throw badRequest("Trop de demandes envoyées depuis cette connexion. Réessayez dans une heure.");
   }
