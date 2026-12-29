@@ -36,6 +36,8 @@ const insertTenant = (id, country, currency, paidUntil = null) => run(
 insertTenant('tnt_sub_cd', 'CD', 'CDF');
 insertTenant('tnt_sub_cd2', 'CD', 'USD');
 insertTenant('tnt_sub_cg', 'CG', 'XAF');
+insertTenant('tnt_sub_stale', 'CD', 'USD');
+insertTenant('tnt_sub_race', 'CD', 'USD');
 
 // Paiements simulés : identifiant pay_<référence>, statut piloté par le test.
 let paymentState = { status: 'pending' };
@@ -319,6 +321,59 @@ await step('mobile money : OPT confirme le montant exact → abonnement activé 
   assert.equal(row.currency, 'CDF');
 });
 
+
+await step('demande en attente chez OPT : refus qui cite la référence, rien de nouveau', async () => {
+  paymentState = { status: 'pending' };
+  const first = await sub.startOptgatewaySubscriptionCheckout({
+    tenant: tenantRow('tnt_sub_stale'), plan: 'essentiel', currency: 'USD', returnUrlFor,
+  });
+  assert.equal(first.ok, true, first.error);
+  const again = await sub.startOptgatewaySubscriptionCheckout({
+    tenant: tenantRow('tnt_sub_stale'), plan: 'essentiel', currency: 'USD', returnUrlFor,
+  });
+  assert.equal(again.status, 409);
+  assert.ok(again.error.includes(first.reference), 'la référence en attente est citée');
+  assert.equal(intentRow(first.reference).status, 'en_attente');
+});
+
+await step('demande expirée chez OPT : libérée, puis une nouvelle demande est acceptée', async () => {
+  paymentState = { status: 'expired' };
+  const retry = await sub.startOptgatewaySubscriptionCheckout({
+    tenant: tenantRow('tnt_sub_stale'), plan: 'essentiel', currency: 'USD', returnUrlFor,
+  });
+  assert.equal(retry.ok, true, retry.error);
+  assert.equal(intentRow(retry.reference).status, 'en_attente');
+  const previous = all("SELECT status FROM payment_intents WHERE provider = 'optgateway' AND school_id = 'tnt_sub_stale' AND payload LIKE '%subscription%' ORDER BY created_at");
+  assert.equal(previous[0].status, 'echec', 'la première demande expirée est fermée');
+  paymentState = { status: 'pending' };
+});
+
+await step('demande réussie chez OPT mais non reçue : la relecture active l’abonnement', async () => {
+  paymentState = { status: 'succeeded' };
+  const before = subsOf('tnt_sub_stale').length;
+  const outcomes = await sub.releaseWaitingOptgatewaySubscriptions('tnt_sub_stale');
+  assert.equal(outcomes.length, 1);
+  assert.equal(outcomes[0].state, 'paye');
+  assert.equal(subsOf('tnt_sub_stale').length, before + 1, 'un seul abonnement ajouté');
+  assert.ok(tenantRow('tnt_sub_stale').paid_until, 'échéance renseignée');
+});
+
+await step('course : paiement réussi pendant une nouvelle tentative → refus, aucun second paiement créé', async () => {
+  paymentState = { status: 'pending' };
+  const first = await sub.startOptgatewaySubscriptionCheckout({
+    tenant: tenantRow('tnt_sub_race'), plan: 'essentiel', currency: 'USD', returnUrlFor,
+  });
+  assert.equal(first.ok, true, first.error);
+  const countBefore = all("SELECT id FROM payment_intents WHERE school_id = 'tnt_sub_race'").length;
+  paymentState = { status: 'succeeded' };
+  const again = await sub.startOptgatewaySubscriptionCheckout({
+    tenant: tenantRow('tnt_sub_race'), plan: 'essentiel', currency: 'USD', returnUrlFor,
+  });
+  assert.equal(again.status, 409);
+  assert.match(again.error, /vient d’être activé/);
+  assert.equal(all("SELECT id FROM payment_intents WHERE school_id = 'tnt_sub_race'").length, countBefore);
+  assert.equal(subsOf('tnt_sub_race').length, 1, 'un seul abonnement');
+});
 
 console.log(`\n${passed} vérification(s) réussie(s)${process.exitCode ? ' — ÉCHEC' : ''}`);
 process.exit(process.exitCode ?? 0);

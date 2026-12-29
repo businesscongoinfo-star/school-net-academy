@@ -500,15 +500,15 @@ export async function startOptgatewaySubscriptionCheckout({
     try { normalizedPhone = normalizePhone(phone); } catch { return { ok: false, status: 400, error: 'Numéro Mobile Money invalide : format international requis (+243…).' }; }
   }
 
-  const waiting = all(
-    `SELECT id, payload FROM payment_intents
-      WHERE provider = 'optgateway' AND invoice_id IS NULL AND school_id = ? AND status = 'en_attente'`,
-    tenant.id,
-  ).some((row) => {
-    try { return JSON.parse(row.payload || '{}').kind === 'subscription'; } catch { return false; }
-  });
+  // Relecture chez OPT avant tout refus : une demande expirée, refusée ou déjà payée ne bloque plus l'école.
+  const released = await releaseWaitingOptgatewaySubscriptions(tenant.id);
+  // Si la relecture vient d'activer un abonnement, on ne crée pas un second paiement.
+  if (released.some((item) => item.state === 'paye')) {
+    return { ok: false, status: 409, error: 'Votre abonnement vient d’être activé par la confirmation d’OPT Gateway. Consultez ses dates dans l’espace Abonnement.' };
+  }
+  const waiting = waitingOptgatewaySubscriptionRows(tenant.id)[0];
   if (waiting) {
-    return { ok: false, status: 409, error: 'Un paiement d’abonnement est déjà en attente. Vérifiez-le avant de recommencer.' };
+    return { ok: false, status: 409, error: `Un paiement d’abonnement est déjà en attente (référence ${waiting.reference}). OPT Gateway ne l’a pas encore confirmé : attendez la confirmation sur votre téléphone, puis réessayez.` };
   }
 
   const credentials = gatewayCredentials(gateway.id);
@@ -564,6 +564,35 @@ export async function startOptgatewaySubscriptionCheckout({
     plan: planInfo.id, months: quote.termMonths,
     mode: String(credentials.apiKey).startsWith('sk_live_') ? 'live' : 'test',
   };
+}
+
+function waitingOptgatewaySubscriptionRows(schoolId) {
+  return all(
+    `SELECT reference, payload FROM payment_intents
+      WHERE provider = 'optgateway' AND invoice_id IS NULL AND school_id = ? AND status = 'en_attente'
+      ORDER BY created_at DESC LIMIT 5`,
+    schoolId,
+  ).filter((row) => {
+    try { return JSON.parse(row.payload || '{}').kind === 'subscription'; } catch { return false; }
+  });
+}
+
+/**
+ * Relit chez OPT Gateway les demandes d'abonnement encore « en attente » de l'école.
+ * Une demande expirée, refusée ou déjà payée ne doit pas bloquer une nouvelle tentative.
+ * Une erreur de relecture ne bloque rien : la demande reste en attente.
+ */
+export async function releaseWaitingOptgatewaySubscriptions(schoolId) {
+  const outcomes = [];
+  for (const row of waitingOptgatewaySubscriptionRows(schoolId)) {
+    try {
+      const outcome = await reconcileSubscription(row.reference);
+      outcomes.push({ reference: row.reference, state: outcome.state });
+    } catch (error) {
+      outcomes.push({ reference: row.reference, state: 'indetermine', error: String(error?.message ?? error).slice(0, 120) });
+    }
+  }
+  return outcomes;
 }
 
 /** Relecture d'un paiement d'abonnement OPT Gateway : active seulement si OPT confirme le montant exact. */
