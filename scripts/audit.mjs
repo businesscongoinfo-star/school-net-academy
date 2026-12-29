@@ -3665,10 +3665,12 @@ async function main() {
     return 'Congo fermé puis rouvert';
   });
 
-  await check('Paiements & retraits', 'Seule Monerails est branchée ; les anciens prestataires restent refusés', async () => {
+  await check('Paiements & retraits', 'Seules Monerails et OPT Gateway sont branchées ; les anciens prestataires restent refusés', async () => {
     const list = await superClient.ok('GET', '/api/platform/payment-network');
-    const implemented = list.adapters.filter((adapter) => adapter.implemented).map((adapter) => adapter.id);
-    expect(implemented.length === 1 && implemented[0] === 'monerails', `adaptateurs branchés différents de Monerails seul : ${implemented.join(', ')}`);
+    const implemented = list.adapters.filter((adapter) => adapter.implemented).map((adapter) => adapter.id).sort();
+    const expected = ['monerails', 'optgateway'];
+    expect(implemented.length === expected.length && expected.every((id) => implemented.includes(id)),
+      `adaptateurs branchés différents de Monerails + OPT Gateway : ${implemented.join(', ')}`);
     expect(list.gateways.some((gateway) => gateway.id === 'monerails' && gateway.builtin), 'Monerails absente du registre des passerelles');
     for (const adapter of ['saspay', 'mtn', 'airtel', 'orange', 'stripe', 'paypal']) {
       const refused = await superClient.post('/api/platform/payment-network/providers', {
@@ -3676,7 +3678,7 @@ async function main() {
       });
       expect(refused.status === 404, `${adapter} peut encore être configuré (${refused.status})`);
     }
-    return 'Monerails branchée · anciens prestataires indisponibles';
+    return 'Monerails + OPT Gateway branchées · anciens prestataires indisponibles';
   });
 
   await check('Paiements & retraits', 'Passerelle ajoutée sans adaptateur : aucun paiement routé', async () => {
