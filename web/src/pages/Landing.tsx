@@ -59,11 +59,6 @@ type VideoCopy = {
   openVideo: string;
 };
 
-type PublicEducationNews = {
-  id: string; title: string; excerpt: string; body: string; publishedAt: string;
-  sourceLinks: { country: string; ministry: string; region: string; title: string; url: string; publishedAt: string }[];
-};
-
 const VIDEO_COPY: Record<PublicLanguage, VideoCopy> = {
   fr: {
     watch: 'Voir la vidéo', eyebrow: 'Présentation vidéo',
@@ -287,12 +282,6 @@ export function Landing() {
   const heroText = (value: string, original: string, translated: string) =>
     translation && value.trim() === original.trim() ? translated : translatePublicCms(value, language);
   const site = useSiteContent();
-  const educationNews = useQuery({
-    queryKey: ['public', 'education-news'],
-    queryFn: () => get<{ items: PublicEducationNews[] }>('/platform/news/public'),
-    staleTime: 5 * 60_000,
-    retry: 1,
-  });
   const content = mergeContent(site.data);
   // Sous-titres dans la langue affichée. Une URL personnalisée du CMS (sans suffixe -fr.vtt)
   // n'est affichée que pour le français, pour ne pas étiqueter du texte dans la mauvaise langue.
@@ -977,53 +966,6 @@ export function Landing() {
           </p>
         </div>
       </section>
-
-      {(educationNews.data?.items.length ?? 0) > 0 && (
-        <section className="lp-section lp-news-section" dir={direction} id="actualites" lang={language} data-lp-reveal>
-          <div className="lp-section-inner">
-            <div className="lp-news-heading">
-              <span className="lp-eyebrow-sm">{t('Veille officielle')}</span>
-              <h2>{t('Actualités de l’éducation en Afrique')}</h2>
-              <p>{t('Les informations ci-dessous sont résumées à partir de flux officiels des ministères, avec leurs sources.')}</p>
-            </div>
-            <div className="lp-news-grid">
-              {educationNews.data?.items.slice(0, 6).map((item) => {
-                const regions = [...new Set(item.sourceLinks.map((source) => source.region))];
-                const newsRegionLabel = (region: string) => t(region === 'central' ? 'Afrique centrale'
-                  : region === 'west' ? 'Afrique de l’Ouest' : region === 'north' ? 'Afrique du Nord'
-                    : region === 'south' ? 'Afrique australe' : region === 'east' ? 'Afrique de l’Est' : 'Actualités africaines');
-                return (
-                <article className="lp-news-card" key={item.id} lang="fr" dir="ltr">
-                  <div className="lp-news-card-meta">
-                    <span>{regions.length ? regions.map(newsRegionLabel).join(' · ') : t('Actualités africaines')}</span>
-                    <time dateTime={item.publishedAt}>{new Date(item.publishedAt).toLocaleDateString(language)}</time>
-                  </div>
-                  <h3>{item.title}</h3>
-                  <p className="lp-news-excerpt">{item.excerpt}</p>
-                  <details className="lp-news-details">
-                    <summary>{t('Lire le résumé et les sources ({count})', { count: item.sourceLinks.length })}</summary>
-                    <p className="lp-news-body">{item.body}</p>
-                    <ul>
-                      {item.sourceLinks.map((source) => (
-                        <li key={source.url}>
-                          <a href={source.url} target="_blank" rel="noopener noreferrer">
-                            {source.country} · {source.ministry}: {source.title}
-                          </a>
-                        </li>
-                      ))}
-                    </ul>
-                  </details>
-                </article>
-                );
-              })}
-            </div>
-            <div className="lp-news-cta">
-              <p>{t('Recevez nos prochaines éditions par e-mail.')}</p>
-              <a href="#newsletter" className="btn btn-primary">{t('S’abonner à la newsletter')} <ArrowRight size={15} /></a>
-            </div>
-          </div>
-        </section>
-      )}
 
       <TestimonialsSection direction={direction} lang={language} />
 

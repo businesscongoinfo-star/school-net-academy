@@ -4,7 +4,6 @@ import { runAutomaticAbsenceJob } from '../attendanceAutomation.js';
 import { runAutomaticDunningJob } from '../financeDunning.js';
 import { flushMailQueue } from '../mailer.js';
 import { mailReady } from '../settings.js';
-import { runScheduledEducationNews } from '../newsAutomation.js';
 import { syncGmailInbox } from '../gmailInbox.js';
 import { runDailyTenantBackups, runWeeklyTenantReports } from '../tenantBackups.js';
 import { persistNow } from '../persist.js';
@@ -98,32 +97,6 @@ router.get('/subscription-reminders', async (req, res) => {
     const result = await runSubscriptionReminders();
     if (result.sent) await persistNow();
     return res.json({ ok: result.failed === 0, ...result });
-  } catch (error) {
-    return res.status(503).json({ error: String(error?.message ?? error).slice(0, 240) });
-  }
-});
-
-/** Édition d'actualités ministérielles, également déclenchée par le minuteur Render. */
-router.get('/education-news', async (req, res) => {
-  if (!isAuthorized(req)) {
-    const configured = Boolean(String(process.env.ATTENDANCE_CRON_SECRET || process.env.CRON_SECRET || '').trim());
-    return res.status(configured ? 401 : 503).json({ error: 'Tâche planifiée indisponible.' });
-  }
-  try {
-    const result = await runScheduledEducationNews();
-    const failed = ['failed', 'failed_fetch', 'failed_persistence', 'lock_unavailable'].includes(result.status);
-    return res.status(failed ? 503 : 200).json({
-      ok: !failed,
-      status: result.status,
-      slot: result.slot ?? null,
-      ...(result.publicationId ? { publicationId: result.publicationId } : {}),
-      ...(Number.isFinite(result.fetched) ? { fetched: result.fetched } : {}),
-      ...(Number.isFinite(result.recipients) ? { recipients: result.recipients } : {}),
-      ...(Number.isFinite(result.delivered) ? { delivered: result.delivered } : {}),
-      ...(Number.isFinite(result.queued) ? { queued: result.queued } : {}),
-      ...(Number.isFinite(result.failed) ? { failed: result.failed } : {}),
-      ...(result.error ? { error: String(result.error).slice(0, 240) } : {}),
-    });
   } catch (error) {
     return res.status(503).json({ error: String(error?.message ?? error).slice(0, 240) });
   }

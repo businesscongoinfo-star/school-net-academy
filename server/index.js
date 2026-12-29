@@ -11,7 +11,6 @@ import { runAutomaticAbsenceJob } from './attendanceAutomation.js';
 import { runAutomaticDunningJob } from './financeDunning.js';
 import { runSchoolExpiryAlerts } from './superadmin-alerts.js';
 import { runSubscriptionReminders } from './subscriptionReminders.js';
-import { runScheduledEducationNews } from './newsAutomation.js';
 import { runDailyTenantBackups, runWeeklyTenantReports } from './tenantBackups.js';
 import { runGmailInboxWorker } from './gmailInbox.js';
 
@@ -127,30 +126,6 @@ const server = app.listen(PORT, '0.0.0.0', () => {
   const subscriptionReminderTimer = setInterval(() => { void runSubscriptionReminderJob(); }, 60 * 60_000);
   subscriptionReminderTimer.unref?.();
   setTimeout(() => { void runSubscriptionReminderJob(); }, 20_000).unref?.();
-
-  let educationNewsJobRunning = false;
-  const runEducationNews = async () => {
-    if (educationNewsJobRunning) return;
-    educationNewsJobRunning = true;
-    try {
-      const result = await runScheduledEducationNews();
-      if (result.status === 'published' || result.status === 'published_partial') {
-        console.log(`[newsroom] ${result.status} · ${result.slot?.slotName} · ${result.recipients} destinataire(s), ${result.fetched} actualité(s) collectée(s)`);
-      } else if (['failed', 'failed_fetch', 'failed_persistence', 'lock_unavailable', 'skipped_no_sources'].includes(result.status)) {
-        console.warn(`[newsroom] ${result.status} · ${result.error ?? result.slot?.slotName ?? ''}`);
-      }
-    } catch (error) {
-      console.error('[newsroom] automatisation :', error?.message ?? error);
-    } finally {
-      educationNewsJobRunning = false;
-    }
-  };
-  // Le worker Node vérifie le créneau chaque minute; le cron Vercel appelle
-  // aussi la route protégée si ce déploiement est activé. Le bail et l'index
-  // unique partagés empêchent les doubles éditions entre les deux exécutions.
-  const educationNewsTimer = setInterval(() => { void runEducationNews(); }, 60_000);
-  educationNewsTimer.unref?.();
-  setTimeout(() => { void runEducationNews(); }, 15_000).unref?.();
 
   // Sauvegarde quotidienne par établissement et bilan hebdomadaire : une tâche
   // horaire idempotente (index uniques jour/semaine), reprise après redémarrage.

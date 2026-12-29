@@ -28,10 +28,6 @@
       "schedule": "0 6 * * *"
     },
     {
-      "path": "/api/cron/education-news",
-      "schedule": "0-9 6,17 * * *"
-    },
-    {
       "path": "/api/cron/backups",
       "schedule": "30 1 * * *"
     },
