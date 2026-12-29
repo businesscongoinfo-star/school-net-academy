@@ -46,6 +46,10 @@
       "destination": "/api?__p=$1"
     },
     {
+      "source": "/webhook_optgateway.php",
+      "destination": "/api?__p=webhooks/optgateway"
+    },
+    {
       "source": "/((?!api).*)",
       "destination": "/index.html"
     }

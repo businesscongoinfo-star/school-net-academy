@@ -90,7 +90,8 @@
     "check:payment-adapters": "node scripts/check-payment-adapters.mjs",
     "check:optgateway-flow": "node scripts/check-optgateway-flow.mjs",
     "check:optgateway-subscription": "node scripts/check-optgateway-subscription.mjs",
-    "check:optgateway-shop-admission": "node scripts/check-optgateway-shop-admission.mjs"
+    "check:optgateway-shop-admission": "node scripts/check-optgateway-shop-admission.mjs",
+    "check:optgateway-webhook-url": "node scripts/check-optgateway-webhook-url.mjs"
   },
   "engines": {
     "node": ">=22.5"
