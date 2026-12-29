@@ -85,7 +85,8 @@
     "check:calendar": "node scripts/check-calendar.mjs",
     "check:staff-cards": "node scripts/check-staff-cards.mjs",
     "check:national-exams": "node scripts/check-national-exams.mjs",
-    "check:bulletin-ai": "node scripts/check-bulletin-ai.mjs && node scripts/check-report-headings.mjs"
+    "check:bulletin-ai": "node scripts/check-bulletin-ai.mjs && node scripts/check-report-headings.mjs",
+    "check:payment-adapters": "node scripts/check-payment-adapters.mjs"
   },
   "engines": {
     "node": ">=22.5"
