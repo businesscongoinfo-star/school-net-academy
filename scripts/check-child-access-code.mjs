@@ -108,8 +108,11 @@ try {
 
   // 5. L'enfant choisit son mot de passe ; le code ne sert plus.
   const permanent = `Nadia.Choisi-${Date.now()}!`;
-  await call('/auth/password', { method: 'POST', cookie: childCookie, body: { currentPassword: code1, newPassword: permanent }, expected: 200 });
-  assert.equal((await call('/auth/me', { cookie: childCookie, expected: 200 })).json.user.mustChangePassword, false);
+  // Le changement de mot de passe révoque les sessions ouvertes et renvoie un
+  // cookie frais pour l'onglet courant : l'ancien cookie n'est plus valable.
+  const afterChildPassword = await call('/auth/password', { method: 'POST', cookie: childCookie, body: { currentPassword: code1, newPassword: permanent }, expected: 200 });
+  await call('/auth/me', { cookie: childCookie, expected: 401 });
+  assert.equal((await call('/auth/me', { cookie: afterChildPassword.cookie, expected: 200 })).json.user.mustChangePassword, false);
   await login('ELEVE-SNA-2026-950', code1, 401);
   const relogin = await login('ELEVE-SNA-2026-950', permanent);
   assert.equal(relogin.json.user.mustChangePassword, false);

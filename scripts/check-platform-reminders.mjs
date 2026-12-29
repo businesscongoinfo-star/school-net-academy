@@ -172,10 +172,15 @@ try {
   assert.equal(blockedAfterReplacement.status, 403);
   assert.equal(blockedAfterReplacement.data.code, 'MUST_CHANGE_PASSWORD');
   const afterResetPassword = 'generated-agent-after-reset-password';
-  assert.equal((await request('POST', '/api/auth/password', {
+  // Un changement de mot de passe révoque les sessions existantes et renvoie un
+  // cookie frais pour l'onglet courant : on poursuit avec ce nouveau cookie.
+  const afterResetResponse = await request('POST', '/api/auth/password', {
     currentPassword: replacementPassword, newPassword: afterResetPassword,
-  }, replacementLogin.cookie)).status, 200);
-  assert.equal((await request('GET', '/api/auth/me', undefined, replacementLogin.cookie)).data.user.mustChangePassword, false);
+  }, replacementLogin.cookie);
+  assert.equal(afterResetResponse.status, 200);
+  assert.equal((await request('GET', '/api/auth/me', undefined, replacementLogin.cookie)).status, 401,
+    'l’ancien cookie est invalidé par le changement de mot de passe');
+  assert.equal((await request('GET', '/api/auth/me', undefined, afterResetResponse.cookie)).data.user.mustChangePassword, false);
 
   const explicitStaff = await request('POST', '/api/platform/staff', {
     name: 'Gestionnaire test', email: 'manager@example.test', platformRole: 'manager', password: 'manager-test-password',
