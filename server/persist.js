@@ -69,44 +69,33 @@ async function remoteVersion(timeout) {
 export async function restore() {
   if (!supabaseConfigured) return { restored: false, mode: 'local' };
   try {
-    // Le tout premier appel réseau d'une instance à froid peut rester bloqué
-    // plusieurs secondes (résolution DNS, réveil de la fonction). On lance donc
-    // deux téléchargements en parallèle : le premier règle la connexion, le
-    // second aboutit (`Promise.any` ignore l'appel qui expire).
-    // Fenêtre large avec reprises : sur le plan gratuit, l'instantané complet
-    // (toute la base gzippée) peut dépasser 15 s à télécharger sur une instance à
-    // froid (réveil, DNS, taille). Abandonner après 15 s faisait démarrer le
-    // service sur une base VIDE : toutes les connexions étaient alors refusées
-    // (« identifiants incorrects »). On réessaie donc plusieurs fois, avec un
-    // budget par tentative paramétrable (SUPABASE_RESTORE_TIMEOUT_MS).
-    const perAttempt = Math.min(90_000, Math.max(20_000, Number(process.env.SUPABASE_RESTORE_TIMEOUT_MS || 30_000)));
-    const deadline = Date.now() + perAttempt * 2 + 15_000;
+    // L'instantané complet (toute la base gzippée) peut peser plusieurs Mo. Sur
+    // une instance gratuite, deux téléchargements en parallèle se partageaient la
+    // bande passante et se ralentissaient mutuellement : un instantané de ~17 Mo
+    // dépassait alors le délai et le service démarrait sur une base VIDE, ce qui
+    // refusait toutes les connexions (« identifiants incorrects »). On télécharge
+    // donc UN SEUL flux à la fois, avec un délai large et paramétrable
+    // (SUPABASE_RESTORE_TIMEOUT_MS), et on réessaie en cas d'échec réseau.
+    const perAttempt = Math.min(120_000, Math.max(20_000, Number(process.env.SUPABASE_RESTORE_TIMEOUT_MS || 60_000)));
+    const maxRounds = Math.min(4, Math.max(1, Number(process.env.SUPABASE_RESTORE_RETRIES || 2)));
     const attempts = [];
-    void remoteVersion(6_000).catch(() => null);
-    const budget = () => Math.min(perAttempt, Math.max(8_000, deadline - Date.now()));
+    // Préchauffage léger de la connexion (DNS, réveil) sans télécharger le payload.
+    void remoteVersion(8_000).catch(() => null);
     let state = null;
     const started = Date.now();
-    let round = 0;
-    // On ne réessaie que lorsque la tentative a ÉCHOUÉ (délai dépassé, réseau).
-    // Si elle aboutit mais qu'aucun instantané n'existe encore (base neuve), il
-    // ne faut pas boucler : on démarre tout de suite sur une base vierge.
-    let roundFailed = true;
-    while (!state?.payload && roundFailed && Date.now() < deadline) {
-      round += 1;
-      roundFailed = false;
+    for (let round = 1; round <= maxRounds && !state?.payload; round += 1) {
       try {
-        state = await Promise.any([
-          fetchState(budget()),
-          new Promise((resolve) => setTimeout(() => resolve(null), 400)).then(() => fetchState(budget())),
-        ]);
-        if (!state?.payload) attempts.push(`instantané absent (essai ${round}, ${Date.now() - started} ms)`);
+        state = await fetchState(perAttempt);
+        // Résolu sans erreur mais sans instantané : base neuve → démarrer tout de
+        // suite sur une base vierge, inutile de réessayer.
+        if (!state?.payload) {
+          attempts.push(`instantané absent (essai ${round}, ${Date.now() - started} ms)`);
+          break;
+        }
       } catch (error) {
-        roundFailed = true;
         attempts.push(`${error?.errors?.map((e) => e?.message).join(' | ') || error.message} (essai ${round}, ${Date.now() - started} ms)`);
-      }
-      // Petite pause avant une nouvelle tentative (Supabase lent ou réveil en cours).
-      if (!state?.payload && roundFailed && Date.now() < deadline) {
-        await new Promise((resolve) => setTimeout(resolve, 1_500));
+        // Pause avant une nouvelle tentative (Supabase lent ou réveil en cours).
+        if (round < maxRounds) await new Promise((resolve) => setTimeout(resolve, 2_000));
       }
     }
     if (!state?.payload) {
