@@ -131,12 +131,13 @@ check('passerelle préférée d’un pays : valeur inconnue refusée, valeur con
   assert.equal(pn.countriesTable().find((item) => item.code === 'CG').gatewayId, null);
 });
 
-check('PawaPay, OPT Gateway et Maishapay sont proposées, sans être actives', () => {
-  for (const id of ['pawapay', 'optgateway', 'maishapay']) {
+check('OPT Gateway est branchée ; PawaPay et Maishapay restent proposées sans être actives', () => {
+  for (const id of ['pawapay', 'maishapay']) {
     const adapter = pn.ADAPTERS.find((item) => item.id === id);
     assert.ok(adapter, `adaptateur ${id} absent`);
     assert.equal(adapter.implemented, false, `${id} ne doit pas être branchée avant son code`);
   }
+  assert.equal(pn.ADAPTERS.find((item) => item.id === 'optgateway')?.implemented, true, 'OPT Gateway doit être branchée');
   assert.equal(pn.gateways().length, 1, 'aucune passerelle ne doit être créée automatiquement');
 });
 

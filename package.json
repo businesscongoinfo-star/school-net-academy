@@ -50,6 +50,7 @@
     "check:tenant-features": "node scripts/check-tenant-features.mjs",
     "check:subscription-plans": "node scripts/check-subscription-plans.mjs",
     "check:team-deletion": "node scripts/check-team-deletion.mjs",
+    "check:parent-deletion": "node scripts/check-parent-deletion.mjs",
     "check:payroll": "node scripts/check-payroll.mjs",
     "check:public-video": "node scripts/check-public-video.mjs",
     "check:frontend-performance": "node scripts/check-frontend-performance.mjs",
@@ -85,7 +86,9 @@
     "check:calendar": "node scripts/check-calendar.mjs",
     "check:staff-cards": "node scripts/check-staff-cards.mjs",
     "check:national-exams": "node scripts/check-national-exams.mjs",
-    "check:bulletin-ai": "node scripts/check-bulletin-ai.mjs && node scripts/check-report-headings.mjs"
+    "check:bulletin-ai": "node scripts/check-bulletin-ai.mjs && node scripts/check-report-headings.mjs",
+    "check:payment-adapters": "node scripts/check-payment-adapters.mjs",
+    "check:optgateway-flow": "node scripts/check-optgateway-flow.mjs"
   },
   "engines": {
     "node": ">=22.5"

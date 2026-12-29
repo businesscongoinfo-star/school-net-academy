@@ -25,6 +25,7 @@ import {
   publicMonerailsCheckoutUrl,
 } from '../momo.js';
 import { walletOf, requestWithdrawal, publicWithdrawal, syncMonerailsPayout } from '../wallet.js';
+import { startOptgatewayInvoicePayment, refreshOptgatewayIntent, optgatewayAvailability } from '../optgatewayPayments.js';
 import { withdrawalPolicy, collectionTarget, countryOnline } from '../paymentNetwork.js';
 import { MOBILE_MONEY_COUNTRIES, onlineCountry, parseMobileMoneyPhone } from '../countries.js';
 import { familyPaymentQuote, feeOperatorsFor } from '../monerailsFees.js';
@@ -1924,8 +1925,69 @@ router.post('/invoices/:id/checkout-session', asyncHandler(async (req, res) => {
   } });
 }));
 
+// Disponibilité OPT Gateway pour le parent (affichage du panneau de paiement).
+router.get('/optgateway-availability', asyncHandler(async (req, res) => {
+  if (req.user.role !== 'parent') throw forbidden();
+  const schoolId = schoolOf(req);
+  const tenant = get('SELECT * FROM tenants WHERE id = ?', schoolId);
+  const open = Boolean(settingsOf(schoolId).onlineCollection)
+    && tenantFeatureEnabled(schoolId, 'paiements_famille_en_ligne') && Boolean(onlineCountry(tenant?.country_code));
+  const availability = optgatewayAvailability(tenant);
+  res.json({ available: open && availability.available, methods: open ? availability.methods : {} });
+}));
+
 // Compatibilité : collecte Mobile Money directe pour les demandes existantes,
 // avec approbation sur téléphone ou code OTP selon la réponse Monerails.
+// OPT Gateway (paiement direct) : mobile money ou carte, même contrôles que Monerails.
+router.post('/invoices/:id/optgateway-payment', asyncHandler(async (req, res) => {
+  if (req.user.role !== 'parent') throw forbidden();
+  const data = parseBody(z.object({
+    method: z.enum(['mobile_money', 'card']),
+    msisdn: z.string().trim().max(30).optional(),
+    amountMinor: z.number().int().min(1).max(1_000_000_000),
+  }), req.body);
+  const schoolId = schoolOf(req);
+  const guard = parentScope(req.user, 's');
+  const invoice = get(`SELECT i.* FROM invoices i JOIN students s ON s.id = i.student_id
+    WHERE i.id = ? AND i.school_id = ? AND ${guard.sql}`, req.params.id, schoolId, ...guard.params);
+  if (!invoice) throw notFound('Facture introuvable.');
+  const balance = Math.max(0, Number(invoice.net_minor) - Number(invoice.paid_minor));
+  if (!balance || invoice.status === 'annulee') throw conflict('Cette facture ne peut pas être réglée.');
+  if (data.amountMinor > balance) throw badRequest('Le montant dépasse le solde de la facture.');
+  if (!settingsOf(schoolId).onlineCollection || !tenantFeatureEnabled(schoolId, 'paiements_famille_en_ligne')) {
+    throw badRequest('Le paiement en ligne des frais scolaires est désactivé pour cet établissement.');
+  }
+  const tenant = get('SELECT * FROM tenants WHERE id = ?', schoolId);
+  if (!onlineCountry(tenant?.country_code)) throw badRequest('Le pays de l’établissement doit être renseigné avant le paiement en ligne.');
+  if (data.method === 'mobile_money' && !data.msisdn) throw badRequest('Numéro Mobile Money requis (format international, ex. +242 06 …).');
+  const appUrl = publicAppUrl();
+  const result = await startOptgatewayInvoicePayment({
+    schoolId, tenant, invoice, amountMinor: data.amountMinor, method: data.method,
+    phone: data.msisdn ?? null,
+    returnUrlFor: (reference) => `${appUrl}/app/paiements?paiement=reussi&ref=${encodeURIComponent(reference)}`,
+    description: `${invoice.reference} · frais scolaires`,
+  });
+  recordAudit({ req, action: 'paiement.optgateway_cree', entity: 'payment_intent', entityId: result.intentId,
+    after: { reference: result.reference, facture: invoice.reference, moyen: data.method, montantMinor: data.amountMinor } });
+  res.status(201).json({ intent: {
+    reference: result.reference, status: result.status, method: result.method, nextAction: result.nextAction,
+  } });
+}));
+
+// Rafraîchit un paiement OPT Gateway : relecture chez le fournisseur (utile au retour de carte).
+router.post('/optgateway-payments/:reference/refresh', asyncHandler(async (req, res) => {
+  if (req.user.role !== 'parent') throw forbidden();
+  const schoolId = schoolOf(req);
+  const guard = parentScope(req.user, 's');
+  const intent = get(`SELECT pi.* FROM payment_intents pi JOIN invoices i ON i.id = pi.invoice_id
+    JOIN students s ON s.id = i.student_id
+    WHERE pi.provider = 'optgateway' AND pi.reference = ? AND pi.school_id = ? AND ${guard.sql}`,
+  req.params.reference, schoolId, ...guard.params);
+  if (!intent) throw notFound('Paiement introuvable.');
+  const result = await refreshOptgatewayIntent(intent);
+  res.json({ intent: { reference: intent.reference, status: result.status, providerStatus: result.providerStatus ?? null } });
+}));
+
 router.post('/invoices/:id/checkout', asyncHandler(async (req, res) => {
   if (req.user.role !== 'parent') throw forbidden();
   const data = parseBody(z.object({
@@ -2203,7 +2265,7 @@ export async function confirmIntent(intent, req = null, payload = null) {
       ? Math.max(0, principalMinor + expectedPayoutFeeMinor - collectionNetMinor)
       : null;
     result = registerPayment({ schoolId: current.school_id, invoiceId: current.invoice_id,
-      amountMinor: principalMinor, method: 'Mobile Money',
+      amountMinor: principalMinor, method: storedPayload.methodLabel || 'Mobile Money',
       providerRef: current.external_ref ?? null, note: `Mobile Money ${current.provider} — ${current.reference}` });
     const confirmation = {
       ...storedPayload,

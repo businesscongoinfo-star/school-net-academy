@@ -7,6 +7,7 @@ import { ApiError, get, post } from '../../lib/api';
 import { Badge, Button, Card, Field, Input, Select } from '../../components/ui';
 import type { Invoice } from './types';
 import { MonerailsCoverage } from '../../components/monerails-coverage';
+import { OptgatewayPaymentPanel } from './OptgatewayPaymentPanel';
 import { preserveAuthForNextNavigation, useAuth } from '../../lib/auth';
 import { formatDateTime, formatNumber } from '../../lib/format';
 import { StaticText } from '../../components/static-text';
@@ -232,6 +233,8 @@ export function FamilyInvoices() {
 
   useEffect(() => {
     if (!returnState || !returnReference || handledReturn.current === returnReference) return;
+    // Retour OPT Gateway (référence OPT-) : pris en charge par le panneau OPT Gateway.
+    if (returnReference.startsWith('OPT-')) return;
     handledReturn.current = returnReference;
     const clean = new URLSearchParams(searchParams);
     clean.delete('paiement');
@@ -445,6 +448,7 @@ export function FamilyInvoices() {
                   onClick={() => checkout.mutate()}>Confirmer chez Monerails</Button>
               </div>
             </div>}
+            <OptgatewayPaymentPanel invoice={selected && !selectedPending && selected.balanceMinor > 0 ? selected : null} />
           </div>
 
           <aside className="family-payment-sidebar" aria-label="Récapitulatif du paiement">

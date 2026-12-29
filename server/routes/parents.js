@@ -9,6 +9,7 @@ import {
 } from '../parentAccess.js';
 import { issueAccessLink } from '../access-links.js';
 import { deferUserSuspensionAlert } from '../superadmin-alerts.js';
+import { anonymizeLoginJournal } from '../loginStore.js';
 import { recordAudit } from '../audit.js';
 import { renderEmail, sendMail } from '../mailer.js';
 import { publicAppUrl } from '../env.js';
@@ -467,6 +468,83 @@ router.patch('/:id', asyncHandler(async (req, res) => {
     });
   }
   res.json({ parent: parentRecord(parent.id, tenantId) });
+}));
+
+/**
+ * Retrait définitif d'un compte parent par la direction. Le compte est neutralisé
+ * (e-mail libéré, mot de passe remplacé, sessions et liens révoqués), mais le
+ * dossier reste : le nom, les coordonnées de la famille, les messages, factures
+ * et reçus restent consultables. Les élèves ne sont plus rattachés à ce compte,
+ * ce qui permet de rattacher la famille à un nouveau compte.
+ */
+router.delete('/:id', asyncHandler(async (req, res) => {
+  const tenantId = schoolId(req);
+  let transactionStarted = false;
+  let removed = null;
+  let detachedChildren = 0;
+  try {
+    db.exec('BEGIN IMMEDIATE');
+    transactionStarted = true;
+    const parent = get(
+      "SELECT * FROM users WHERE id = ? AND tenant_id = ? AND role = 'parent' AND deleted_at IS NULL",
+      req.params.id, tenantId,
+    );
+    if (!parent) throw notFound('Compte parent introuvable dans votre établissement.');
+    removed = parent;
+    detachedChildren = Number(get(
+      'SELECT COUNT(*) AS count FROM students WHERE school_id = ? AND guardian_user_id = ?',
+      tenantId, parent.id,
+    )?.count ?? 0);
+
+    const timestamp = now();
+    const tombstoneEmail = `deleted+${parent.id}@deleted.invalid`;
+    // Le rôle passe à « staff » : toutes les listes de parents l'excluent sans filtre supplémentaire.
+    run(`UPDATE users SET email = ?, password_hash = ?, role = 'staff', phone = NULL, title = NULL,
+      avatar_color = NULL, profile_photo = NULL, staff_role = NULL, status = 'suspendu',
+      must_change_password = 1, last_login_at = NULL, mfa_secret = NULL,
+      mfa_enabled = 0, mfa_recovery = NULL, mfa_enabled_at = NULL, deleted_at = ?, updated_at = ?
+      WHERE id = ?`,
+    tombstoneEmail, hashPassword(crypto.randomBytes(32).toString('base64url')),
+    timestamp, timestamp, parent.id);
+
+    // Le dossier élève garde les coordonnées de la famille (nom, téléphone, e-mail) ;
+    // seul le lien vers le compte est retiré.
+    run('UPDATE students SET guardian_user_id = NULL, updated_at = ? WHERE school_id = ? AND guardian_user_id = ?',
+      timestamp, tenantId, parent.id);
+
+    run('DELETE FROM access_links WHERE user_id = ?', parent.id);
+    run('DELETE FROM password_resets WHERE user_id = ?', parent.id);
+    run('DELETE FROM email_code_challenges WHERE user_id = ?', parent.id);
+    run('DELETE FROM impersonation_tokens WHERE user_id = ?', parent.id);
+    run('DELETE FROM google_identities WHERE user_id = ?', parent.id);
+    run('DELETE FROM notifications WHERE user_id = ?', parent.id);
+    revokeAllSessions(parent.id);
+
+    recordAudit({
+      req,
+      action: 'parents.compte_supprime',
+      entity: 'parent_account',
+      entityId: parent.id,
+      before: { name: parent.name, status: parent.status ?? 'actif', children: detachedChildren },
+      after: { access: 'retire', dossier: 'conserve', eleves: 'non rattaches' },
+      schoolId: tenantId,
+      tenantId,
+    });
+    db.exec('COMMIT');
+    transactionStarted = false;
+  } catch (error) {
+    if (transactionStarted) db.exec('ROLLBACK');
+    throw error;
+  }
+
+  // Journal de connexion partagé : anonymisé après validation locale (jamais dans la transaction).
+  if (removed && !(await anonymizeLoginJournal([removed.id]))) {
+    console.error(`[parents] e-mail du journal de connexion non effacé pour ${removed.id} : à reprendre`);
+  }
+  if (removed) deferUserSuspensionAlert({
+    user: removed, tenantId, reason: 'retrait définitif du compte parent par la direction', response: res,
+  });
+  res.json({ ok: true, historyRetained: true, detachedChildren });
 }));
 
 const childrenSchema = z.object({

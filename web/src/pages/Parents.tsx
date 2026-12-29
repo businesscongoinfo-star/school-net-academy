@@ -2,9 +2,9 @@ import { useMemo, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   AlertTriangle, Check, CheckCircle2, Copy, KeyRound, Link2, Mail, MessageCircle, Phone,
-  RefreshCw, Search, ShieldCheck, UserCheck, UserPlus, UserRound, UserX, Users,
+  RefreshCw, Search, ShieldCheck, Trash2, UserCheck, UserPlus, UserRound, UserX, Users,
 } from 'lucide-react';
-import { ApiError, get, patch, post } from '../lib/api';
+import { ApiError, del, get, patch, post } from '../lib/api';
 import { relativeTime } from '../lib/format';
 import { Avatar, Badge, Button, Card, EmptyState, Field, Input, PageHeader, StatCard, TableSkeleton, Textarea } from '../components/ui';
 import { Modal } from '../components/overlays';
@@ -140,6 +140,7 @@ export function Parents() {
   const [copied, setCopied] = useState(false);
   const [linkingParent, setLinkingParent] = useState<ParentAccount | null>(null);
   const [editingParent, setEditingParent] = useState<ParentAccount | null>(null);
+  const [parentToRemove, setParentToRemove] = useState<ParentAccount | null>(null);
   const [editContact, setEditContact] = useState({ name: '', phone: '' });
   const [joinStudentSelections, setJoinStudentSelections] = useState<Record<string, string[]>>({});
   const [joinStudentSearch, setJoinStudentSearch] = useState<Record<string, string>>({});
@@ -266,6 +267,20 @@ export function Parents() {
         variables.status === 'suspendu' ? t('Les sessions ouvertes sont révoquées immédiatement.') : t('Le parent peut à nouveau se connecter.'));
     },
     onError: (error: ApiError) => toast.error(t('Modification impossible'), error.message),
+  });
+
+  const removeParent = useMutation({
+    mutationFn: (id: string) => del<{ ok: boolean; historyRetained: boolean; detachedChildren: number }>(`/parents/${id}`),
+    onSuccess: (result) => {
+      setParentToRemove(null);
+      queryClient.invalidateQueries({ queryKey: ['parents'] });
+      queryClient.invalidateQueries({ queryKey: ['parents-students'] });
+      toast.success(t('Compte parent retiré'),
+        result.detachedChildren > 0
+          ? t('Le dossier et l’historique sont conservés. {count} élève(s) ne sont plus rattachés à ce compte.', { count: result.detachedChildren })
+          : t('Le dossier et l’historique sont conservés.'));
+    },
+    onError: (error: ApiError) => toast.error(t('Suppression impossible'), error.message),
   });
 
   const resetPassword = useMutation({
@@ -672,6 +687,7 @@ export function Parents() {
                             {parent.status === 'actif'
                               ? <Button size="sm" variant="ghost" icon={UserX} onClick={() => setParentStatus.mutate({ id: parent.id, status: 'suspendu' })}>{<StaticText source={"Bloquer"} />}</Button>
                               : <Button size="sm" variant="ghost" icon={UserCheck} onClick={() => setParentStatus.mutate({ id: parent.id, status: 'actif' })}>{<StaticText source={"Réactiver"} />}</Button>}
+                            <Button size="sm" variant="danger" icon={Trash2} disabled={removeParent.isPending} onClick={() => setParentToRemove(parent)}>{<StaticText source={"Supprimer"} />}</Button>
                           </div>
                         </td>
                       </tr>
@@ -761,6 +777,29 @@ export function Parents() {
           </label>
           {formError && <div className="form-alert" role="alert">{formError}</div>}
           {!linkingParent && <p className="tiny muted">{<StaticText source={"Un compte existant dans le même établissement conserve son mot de passe. Vous pouvez générer de nouveaux identifiants depuis sa fiche parent."} />}</p>}
+        </div>
+      </Modal>
+
+      <Modal
+        open={Boolean(parentToRemove)}
+        onClose={() => { if (!removeParent.isPending) setParentToRemove(null); }}
+        title={<StaticText source={"Retirer le compte parent"} />}
+        description={parentToRemove ? `${parentToRemove.name}${parentToRemove.email ? ` — ${parentToRemove.email}` : ''}` : undefined}
+        footer={(
+          <>
+            <Button variant="ghost" disabled={removeParent.isPending} onClick={() => setParentToRemove(null)}>{<StaticText source={"Annuler"} />}</Button>
+            <Button variant="danger" icon={Trash2} loading={removeParent.isPending}
+              onClick={() => { if (parentToRemove) removeParent.mutate(parentToRemove.id); }}>{<StaticText source={"Retirer le compte"} />}</Button>
+          </>
+        )}
+      >
+        <div className="callout" style={{ borderColor: 'var(--danger)' }}>
+          <AlertTriangle size={16} />
+          <div>
+            <strong>{<StaticText source={"Cette action est irréversible."} />}</strong>
+            <p className="small">{<StaticText source={"Le parent ne pourra plus se connecter et ses sessions sont fermées. Les coordonnées de la famille, les messages, factures et reçus restent conservés dans le dossier des élèves."} />}</p>
+            <p className="small">{<StaticText source={"Les élèves ne sont plus rattachés à ce compte. Vous pourrez rattacher la famille à un nouveau compte ensuite."} />}</p>
+          </div>
         </div>
       </Modal>
 
