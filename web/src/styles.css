@@ -8280,3 +8280,56 @@ a.media-support-name:hover { text-decoration: underline; }
   .lp-hero h1 { font-size: clamp(34px, 8vw, 48px); }
   .lp-stats { padding: 30px 22px 34px; }
 }
+
+/* =======================================================================
+   IDENTITÉ v2 — Espaces internes (cohérence avec « Campus nocturne »)
+   Navy structurel + action sarcelle + éclats or ; titres Bricolage.
+   Évolue le système partagé → cascade sur tous les rôles.
+   ===================================================================== */
+:root {
+  --font-display: 'Bricolage Grotesque Variable', 'Sora Variable', var(--font-sans);
+  --accent: #15b089;            /* sarcelle — couleur d'action */
+  --accent-deep: #0e8e6d;
+  --accent-soft: #e3f7f0;
+  --accent-ink: #04231c;
+  --gold: #e8a33b;
+  --gold-deep: #c8821c;
+  --gold-soft: #fdf1dd;
+}
+
+/* ---- Boutons d'action : sarcelle (écho du CTA de la page publique) ---- */
+.btn-primary {
+  --btn-bg: var(--accent); --btn-fg: var(--accent-ink); --btn-border: var(--accent);
+  box-shadow: 0 8px 20px -10px rgba(21, 176, 137, 0.6); font-weight: 650;
+}
+.btn-primary:hover { background: var(--accent-deep); border-color: var(--accent-deep); }
+:focus-visible { outline-color: var(--accent-deep); }
+
+/* ---- Sidebar : accents sarcelle/or sur la structure navy ---- */
+.sidebar { background: linear-gradient(175deg, #0a1f3c 0%, #0b1c37 55%, #081527 100%); }
+.sidebar::after { background: radial-gradient(600px 220px at 20% 0%, rgba(21, 176, 137, 0.12), transparent 70%); }
+.brand-mark {
+  background: linear-gradient(140deg, #23c6a0, #15b089 55%, #0b6f57);
+  box-shadow: 0 6px 16px -6px rgba(21, 176, 137, 0.7), inset 0 1px 0 rgba(255, 255, 255, 0.25);
+}
+.sidebar-link.active { background: rgba(21, 176, 137, 0.15); }
+.sidebar-link.active svg { color: #52d7b4; }
+.sidebar-link.active::before { background: var(--accent); }
+.sidebar-link .nav-badge { background: rgba(232, 163, 59, 0.22); color: #f2c478; }
+.sidebar-help-trigger { border-color: rgba(21, 176, 137, 0.22); background: rgba(21, 176, 137, 0.1); }
+.sidebar-help-trigger svg { color: #52d7b4; }
+.sidebar-help-trigger:hover { background: rgba(21, 176, 137, 0.18); border-color: rgba(21, 176, 137, 0.36); }
+
+/* ---- Cartes & statistiques : hiérarchie plus nette, éclat discret ---- */
+.stat-card { border-color: #e7ecf3; }
+.stat-card::before {
+  content: ''; position: absolute; left: 0; top: 0; bottom: 0; width: 3px;
+  background: linear-gradient(180deg, var(--accent), var(--gold));
+  opacity: 0; transition: opacity 0.2s ease;
+}
+.stat-card:hover::before { opacity: 1; }
+.stat-value { font-size: 28px; font-weight: 680; color: var(--ink-900); }
+
+/* ---- Badges & divers : teintes harmonisées ---- */
+.badge-primary { background: var(--accent-soft); color: var(--accent-deep); }
+.page h1 { letter-spacing: -0.025em; }
