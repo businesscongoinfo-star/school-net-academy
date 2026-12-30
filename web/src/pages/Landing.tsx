@@ -9,6 +9,7 @@ import {
   UserCog, Smartphone, Send, Star, Rocket, Wrench, Play, Pause, PlayCircle, Receipt, Landmark, School, Search, Menu, X, Download,
 } from 'lucide-react';
 import { Logo } from '../components/logo';
+import { SocialBrandIcon } from '../components/social-icons';
 import { NewsletterForm } from '../components/newsletter-form';
 import { TestimonialsSection } from '../components/testimonials';
 import { AiChat } from '../components/ai-chat';
@@ -414,9 +415,10 @@ export function Landing() {
                 <span lang={translation && content.hero.ctaPrimary === DEFAULT_CONTENT.hero.ctaPrimary ? language : 'fr'} dir={direction}>{translation && content.hero.ctaPrimary === DEFAULT_CONTENT.hero.ctaPrimary ? translation.primary : content.hero.ctaPrimary}</span> <ArrowRight size={17} />
               </Link>
               <a href="#tarifs" className="btn btn-lg" lang={translation && content.hero.ctaSecondary === DEFAULT_CONTENT.hero.ctaSecondary ? language : 'fr'} dir={direction}>{translation && content.hero.ctaSecondary === DEFAULT_CONTENT.hero.ctaSecondary ? translation.secondary : content.hero.ctaSecondary}</a>
+              {content.video.watchUrl && <a href={content.video.watchUrl} target="_blank" rel="noopener noreferrer" className="btn btn-lg lp-watch-btn" aria-label={`${videoCopy.watch} (${t("nouvelle fenêtre")})`}><PlayCircle size={17} /> {videoCopy.watch}</a>}
             </div>
             <div className="lp-hero-tools">
-              {content.video.enabled && <a href="#video-presentation" className="lp-video-inline-link"><PlayCircle size={15} /> {videoCopy.watch}</a>}
+              {content.video.enabled && !content.video.watchUrl && <a href="#video-presentation" className="lp-video-inline-link"><PlayCircle size={15} /> {videoCopy.watch}</a>}
               <a className="lp-guide-link" href={`/documents/${GUIDE_FILES[language]}`} download lang={language} dir={direction}><Download size={15} /> {t("Télécharger le guide de la plateforme")} <span>{GUIDE_LABELS[language]}</span></a>
             </div>
             <p className="lp-hero-link">
@@ -1022,9 +1024,10 @@ export function Landing() {
         </div>
         {Object.values(content.social).some(Boolean) && <div className="lp-social"><strong>{t("Suivez-nous")}</strong><div className="lp-social-links">
           {([
-            ['facebook', 'Facebook', Globe2], ['instagram', 'Instagram', Globe2], ['linkedin', 'LinkedIn', Globe2],
-            ['youtube', 'YouTube', Globe2], ['tiktok', 'TikTok', Globe2], ['x', 'X', Globe2],
-          ] as const).map(([key, label, Icon]) => content.social[key] && <a key={key} href={content.social[key]} target="_blank" rel="noopener noreferrer" aria-label={`${label} (${t("nouvelle fenêtre")})`}><Icon size={16} aria-hidden="true" /> {label}</a>)}
+            ['facebook', 'Facebook'], ['instagram', 'Instagram'], ['linkedin', 'LinkedIn'],
+            ['youtube', 'YouTube'], ['tiktok', 'TikTok'], ['x', 'X'],
+            ['whatsapp', 'WhatsApp'], ['telegram', 'Telegram'],
+          ] as const).map(([key, label]) => content.social[key] && <a key={key} className={`lp-social-link lp-social-${key}`} href={content.social[key]} target="_blank" rel="noopener noreferrer" aria-label={`${label} (${t("nouvelle fenêtre")})`}><SocialBrandIcon network={key} size={16} /> {label}</a>)}
         </div></div>}
         <div className="lp-footer-newsletter">
           <strong>{t("Restons en contact")}</strong>

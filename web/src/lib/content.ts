@@ -9,8 +9,8 @@ import { get } from './api';
 
 export type SiteContent = {
   branding: { logoUrl: string; iconUrl?: string };
-  social: { facebook: string; instagram: string; linkedin: string; youtube: string; tiktok: string; x: string };
-  video: { enabled: boolean; url: string; posterUrl: string; subtitlesUrl: string };
+  social: { facebook: string; instagram: string; linkedin: string; youtube: string; tiktok: string; x: string; whatsapp: string; telegram: string };
+  video: { enabled: boolean; url: string; posterUrl: string; subtitlesUrl: string; watchUrl: string };
   hero: {
     badge: string; eyebrow: string; titleLine1: string; titleAccent: string; lead: string;
     ctaPrimary: string; ctaSecondary: string; notes: string[];
@@ -53,12 +53,13 @@ export const DEFAULT_CONTENT: SiteContent = {
     { value: '100 %', label: 'Vos données exportables' },
   ],
   branding: { logoUrl: '', iconUrl: '' },
-  social: { facebook: '', instagram: '', linkedin: '', youtube: '', tiktok: '', x: '' },
+  social: { facebook: '', instagram: '', linkedin: '', youtube: '', tiktok: '', x: '', whatsapp: '', telegram: '' },
   video: {
     enabled: true,
     url: '/videos/school-net-academy-presentation.mp4',
     posterUrl: '/videos/school-net-academy-presentation-poster.jpg',
     subtitlesUrl: '/videos/school-net-academy-presentation-fr.vtt',
+    watchUrl: '',
   },
   partners: [],
   illustrations: [

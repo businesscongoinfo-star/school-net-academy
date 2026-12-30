@@ -179,7 +179,9 @@ const videoSchema = z.object({
   url: publicVideoUrl,
   posterUrl: publicPosterUrl,
   subtitlesUrl: publicCaptionsUrl,
-}).strict().refine((value) => !value.enabled || Boolean(value.url), 'Une adresse de vidéo est requise lorsque la vidéo est affichée.');
+  // Lien externe facultatif (YouTube, TikTok…) pour le bouton « Regarder la vidéo ».
+  watchUrl: httpsUrl.optional(),
+}).strict().refine((value) => !value.enabled || Boolean(value.url) || Boolean(value.watchUrl), 'Une adresse de vidéo (fichier ou lien externe) est requise lorsque la vidéo est affichée.');
 const builtinIllustration = z.enum(['/images/ecoliers-classe.jpg', '/images/ecoliers-campus.jpg', '/images/campus-community.webp']);
 const illustrationsSchema = z.array(z.object({ src: z.union([assetUrl, builtinIllustration]), alt: z.string().trim().min(1, 'Description requise.').max(160) })).max(6);
 const partnersSchema = z.array(z.object({
@@ -188,7 +190,7 @@ const partnersSchema = z.array(z.object({
 
 const SECTION_SCHEMAS = {
   branding: z.object({ logoUrl: z.union([z.literal(''), assetUrl]), iconUrl: z.union([z.literal(''), assetUrl]).optional() }),
-  social: z.object({ facebook: httpsUrl, instagram: httpsUrl, linkedin: httpsUrl, youtube: httpsUrl, tiktok: httpsUrl, x: httpsUrl }).strict(),
+  social: z.object({ facebook: httpsUrl, instagram: httpsUrl, linkedin: httpsUrl, youtube: httpsUrl, tiktok: httpsUrl, x: httpsUrl, whatsapp: httpsUrl.optional(), telegram: httpsUrl.optional() }).strict(),
   video: videoSchema,
   hero: heroSchema, stats: statsSchema, partners: partnersSchema, illustrations: illustrationsSchema,
   pricing: pricingSchema, contact: contactSchema, secretariat: secretariatSchema, legal: legalSchema, banner: bannerSchema,

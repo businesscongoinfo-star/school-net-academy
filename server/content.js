@@ -50,12 +50,15 @@ export const DEFAULT_CONTENT = {
     { value: '100 %', label: 'Vos données exportables' },
   ],
   branding: { logoUrl: '', iconUrl: '' },
-  social: { facebook: '', instagram: '', linkedin: '', youtube: '', tiktok: '', x: '' },
+  social: { facebook: '', instagram: '', linkedin: '', youtube: '', tiktok: '', x: '', whatsapp: '', telegram: '' },
   video: {
     enabled: true,
     url: '/videos/school-net-academy-presentation.mp4',
     posterUrl: '/videos/school-net-academy-presentation-poster.jpg',
     subtitlesUrl: '/videos/school-net-academy-presentation-fr.vtt',
+    // Lien externe facultatif (YouTube, TikTok…). Renseigné, un bouton
+    // « Regarder la vidéo » bien visible sur l'accueil y redirige.
+    watchUrl: '',
   },
   partners: [],
   illustrations: [
@@ -145,7 +148,7 @@ const SECTIONS = Object.keys(DEFAULT_CONTENT);
 const LEGACY_PRICING_SUBTITLES = Object.freeze([
   "Les tarifs Essentiel et Pro sont affichés en FCFA et adaptés à votre pays. L’offre Université se souscrit sur demande.",
 ]);
-const SOCIAL_KEYS = ['facebook', 'instagram', 'linkedin', 'youtube', 'tiktok', 'x'];
+const SOCIAL_KEYS = ['facebook', 'instagram', 'linkedin', 'youtube', 'tiktok', 'x', 'whatsapp', 'telegram'];
 
 function contentUrlKey(value) {
   const source = String(value ?? '').trim();
