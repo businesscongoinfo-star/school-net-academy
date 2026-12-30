@@ -2272,7 +2272,12 @@ router.post('/billing/checkout', asyncHandler(async (req, res) => {
   if (!userHasStaffPermission(req.user, 'finance.manage')) throw forbidden();
   const tenant = req.user.tenantId ? get('SELECT * FROM tenants WHERE id = ?', req.user.tenantId) : null;
   if (!tenant) throw badRequest('Aucun établissement associé à ce compte.');
-  if (String(tenant.country_code ?? '').toUpperCase() === 'CD') throw badRequest('Pour la RDC, les encaissements en ligne passent par OPT Gateway : utilisez le paiement OPT Gateway.');
+  // Routage piloté par la règle pays : si le super-administrateur a désigné OPT
+  // Gateway comme passerelle d'encaissement en ligne pour ce pays, on y oriente le
+  // paiement au lieu de Monerails — sans dépendre d'un code pays en dur.
+  if (optgatewayCardAvailable(tenant) || optgatewayMobileMoneyAvailable(tenant)) {
+    throw badRequest('Pour ce pays, les encaissements en ligne passent par OPT Gateway : utilisez le paiement OPT Gateway.');
+  }
   if (!tenantFeatureEnabled(tenant.id, 'abonnement_saas_en_ligne')) {
     throw forbidden('Le paiement en ligne de l’abonnement est désactivé pour cet établissement. Déclarez le règlement hors ligne ou contactez la plateforme.');
   }

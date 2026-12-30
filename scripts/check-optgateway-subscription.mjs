@@ -79,15 +79,19 @@ const subsOf = (tenantId) => all('SELECT * FROM subscriptions WHERE tenant_id = 
 const returnUrlFor = (reference) => `https://schoolnet.local.test/paiement/succes?ref=${encodeURIComponent(reference)}`;
 const plan = planById('essentiel');
 
-await step('hors RDC : carte OPT refusée, aucun appel réseau', async () => {
+await step('pays sans passerelle OPT configurée : carte OPT refusée, aucun appel réseau', async () => {
+  // Règle pays : OPT Gateway n'est plus réservée à la RDC en dur. Un pays où le
+  // super-administrateur n'a assigné aucune passerelle OPT prête est refusé au
+  // niveau de la configuration (409), sans aucun appel réseau.
   calls = [];
   const result = await sub.startOptgatewaySubscriptionCheckout({
     tenant: tenantRow('tnt_sub_cg'), plan: 'essentiel', currency: 'USD', returnUrlFor,
   });
   assert.equal(result.ok, false);
-  assert.equal(result.status, 400);
-  assert.match(result.error, /réservé aux établissements de RDC/);
+  assert.equal(result.status, 409);
+  assert.match(result.error, /pas encore activé pour votre pays/);
   assert.equal(calls.length, 0);
+  assert.equal(sub.optgatewayCardAvailable(tenantRow('tnt_sub_cg')), false);
 });
 
 await step('RDC sans passerelle OPT prête pour la carte : refus clair', async () => {
@@ -404,6 +408,16 @@ await step('paiement confirmé par OPT après fermeture : encore activé (rien n
   const outcome = await sub.reconcileSubscription(first.reference);
   assert.equal(outcome.state, 'paye');
   assert.equal(subsOf('tnt_sub_timeout').length, before + 1);
+});
+
+await step('règle pays : OPT assignée à un autre pays → carte OPT disponible automatiquement', async () => {
+  // Le super-administrateur configure une passerelle OPT couvrant le Congo-Brazzaville.
+  // Sans toucher au code, OPT Gateway devient disponible pour l'abonnement de ce pays.
+  assert.equal(sub.optgatewayCardAvailable(tenantRow('tnt_sub_cg')), false, 'avant config : indisponible');
+  pn.createGateway({ label: 'OPT CG', adapter: 'optgateway', countries: ['CG'],
+    apiKey: KEY, webhookSecret: SECRET, methods: { mobile_money: true, card: true } });
+  assert.equal(sub.optgatewayCardAvailable(tenantRow('tnt_sub_cg')), true, 'après config : disponible');
+  assert.equal(sub.optgatewayMobileMoneyAvailable(tenantRow('tnt_sub_cg')), true);
 });
 
 console.log(`\n${passed} vérification(s) réussie(s)${process.exitCode ? ' — ÉCHEC' : ''}`);
