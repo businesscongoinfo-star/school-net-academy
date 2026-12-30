@@ -147,8 +147,11 @@ function normalizeSession(raw) {
     amount: raw?.amount ?? null,
     currency: raw?.currency ?? null,
     reference: raw?.reference ?? null,
-    // Moyen réellement choisi par le client sur la page hébergée (connu une fois payé).
+    // La page hébergée ne porte pas le moyen directement : il est relu via le paiement lié
+    // (payment_id, renseigné une fois la session « completed »).
     method: raw?.method ?? raw?.payment?.method ?? null,
+    paymentId: raw?.payment_id ?? raw?.payment?.id ?? null,
+    completedAt: raw?.completed_at ?? null,
     convertedFrom,
   };
 }
@@ -157,6 +160,21 @@ function normalizeSession(raw) {
 export function optMethodLabel(method) {
   const map = { card: 'carte', mobile_money: 'mobile_money', illicocash: 'illicocash', pepele: 'pepele' };
   return map[String(method ?? '')] ?? 'en_ligne';
+}
+
+/**
+ * Moyen réellement utilisé pour une session hébergée. Une session ne porte pas le moyen :
+ * on relit son paiement lié (payment_id) quand il existe. À défaut, « en_ligne ».
+ */
+export async function sessionMethodLabel({ apiKey, session, baseUrl, fetchImpl } = {}) {
+  if (session?.method) return optMethodLabel(session.method);
+  if (!apiKey || !session?.paymentId) return 'en_ligne';
+  try {
+    const payment = await retrievePayment({ apiKey, paymentId: session.paymentId, baseUrl, fetchImpl });
+    return optMethodLabel(payment?.method);
+  } catch {
+    return 'en_ligne';
+  }
 }
 
 /**
