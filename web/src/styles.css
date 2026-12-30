@@ -8444,3 +8444,7 @@ a.media-support-name:hover { text-decoration: underline; }
 .quota-chip { display: inline-block; padding: 2px 8px; border-radius: 999px; background: var(--accent-soft); color: var(--accent-ink); font-variant-numeric: tabular-nums; }
 .quota-chip.near { background: #fdf1ea; color: #8a3d1a; }
 .quota-chip.over { background: #fde7e7; color: var(--danger); font-weight: 650; }
+
+/* Facturation à l'usage des messages : bandeau de coût estimé. */
+.usage-billing-banner { display: flex; gap: 10px; align-items: flex-start; padding: 12px 14px; border: 1px solid var(--border); background: var(--accent-soft); border-radius: 12px; color: var(--accent-ink); }
+.usage-billing-banner svg { flex: none; margin-top: 2px; }

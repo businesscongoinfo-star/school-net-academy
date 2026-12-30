@@ -74,7 +74,7 @@ try {
   // Jeu de données contrôlé pour un établissement donné.
   const db = new DatabaseSync(databaseFile);
   db.exec('PRAGMA busy_timeout=5000');
-  const tenant = db.prepare('SELECT id, name FROM tenants ORDER BY created_at LIMIT 1').get();
+  const tenant = db.prepare('SELECT id, name, plan FROM tenants ORDER BY created_at LIMIT 1').get();
   assert(tenant, 'Aucun établissement de démonstration.');
   db.prepare('DELETE FROM sms_outbox WHERE tenant_id = ?').run(tenant.id);
   db.prepare('DELETE FROM email_outbox WHERE tenant_id = ?').run(tenant.id);
@@ -258,6 +258,62 @@ try {
   assert.equal(clearQuota.status, 200, clearQuota.text);
   assert.equal(clearQuota.data.quota, null, 'Le quota aurait dû être retiré.');
   ok('quota retiré');
+
+  // --- Facturation à l'usage des messages (Lot 3) ---
+  // Lecture : structure et accès réservé.
+  const billingDenied = await request('/api/platform/message-billing', 'GET', undefined, schoolAdmin);
+  assert.equal(billingDenied.status, 403, 'La tarification ne doit pas être lisible hors plateforme.');
+  ok('tarifs : lecture refusée hors plateforme');
+  const billingRead = await request('/api/platform/message-billing', 'GET', undefined, owner);
+  assert.equal(billingRead.status, 200, billingRead.text);
+  assert(billingRead.data.billing && Array.isArray(billingRead.data.plans), 'Réponse de tarification mal formée.');
+  ok('tarifs : structure (config + offres)');
+
+  // Chaque établissement de la consommation porte un tarif résolu.
+  const beforeBilling = await request('/api/platform/messaging-usage', 'GET', undefined, owner);
+  const beforeEntry = beforeBilling.data.establishments.find((e) => e.tenantId === tenant.id);
+  assert(beforeEntry && beforeEntry.rate && typeof beforeEntry.rate.sms === 'number', 'Tarif absent de la consommation.');
+  assert.equal(beforeBilling.data.billing.enabled, false, 'La facturation devrait être désactivée au départ.');
+  ok('tarif présent par établissement');
+
+  // Écriture réservée (support n'y a pas accès, direction non plus).
+  const billingWriteDenied = await request('/api/platform/message-billing', 'PUT', { enabled: true, sms: 10, email: 5 }, schoolAdmin);
+  assert.equal(billingWriteDenied.status, 403, 'L’écriture des tarifs doit être réservée.');
+  ok('tarifs : écriture refusée hors plateforme');
+
+  // Tarif invalide rejeté.
+  const billingBad = await request('/api/platform/message-billing', 'PUT', { enabled: true, sms: -3, email: 5 }, owner);
+  assert.equal(billingBad.status, 400, 'Un tarif négatif doit être rejeté.');
+  ok('tarif invalide rejeté');
+
+  // Activer avec tarifs par défaut : SMS 25, e-mail 10.
+  const billingSet = await request('/api/platform/message-billing', 'PUT', { enabled: true, currency: 'FCFA', sms: 25, email: 10 }, owner);
+  assert.equal(billingSet.status, 200, billingSet.text);
+  assert.equal(billingSet.data.billing.enabled, true, 'La facturation devrait être activée.');
+  ok('tarifs par défaut enregistrés');
+
+  const afterBilling = await request('/api/platform/messaging-usage', 'GET', undefined, owner);
+  const afterEntry = afterBilling.data.establishments.find((e) => e.tenantId === tenant.id);
+  assert.equal(afterBilling.data.billing.enabled, true, 'La consommation devrait refléter l’activation.');
+  assert.equal(afterEntry.rate.sms, 25, `Tarif SMS attendu 25, reçu ${afterEntry.rate.sms}.`);
+  assert.equal(afterEntry.rate.email, 10, `Tarif e-mail attendu 10, reçu ${afterEntry.rate.email}.`);
+  // Coût estimé du mois (calcul côté client) : 3 SMS × 25 + 1 e-mail × 10 = 85.
+  const estimated = afterEntry.sms.month * afterEntry.rate.sms + afterEntry.email.month * afterEntry.rate.email;
+  assert.equal(estimated, 85, `Coût estimé du mois attendu 85, calculé ${estimated}.`);
+  ok('tarif résolu et coût calculable');
+
+  // Tarif par offre : prime sur le tarif par défaut.
+  if (tenant.plan) {
+    const perPlanSet = await request('/api/platform/message-billing', 'PUT', {
+      enabled: true, currency: 'FCFA', sms: 25, email: 10, perPlan: { [tenant.plan]: { sms: 50 } },
+    }, owner);
+    assert.equal(perPlanSet.status, 200, perPlanSet.text);
+    const perPlanUsage = await request('/api/platform/messaging-usage', 'GET', undefined, owner);
+    const perPlanEntry = perPlanUsage.data.establishments.find((e) => e.tenantId === tenant.id);
+    assert.equal(perPlanEntry.rate.sms, 50, `Tarif SMS par offre attendu 50, reçu ${perPlanEntry.rate.sms}.`);
+    assert.equal(perPlanEntry.rate.email, 10, `Tarif e-mail (défaut) attendu 10, reçu ${perPlanEntry.rate.email}.`);
+    ok('tarif par offre prime sur le défaut');
+  }
 
   console.log(`✓ Consommation des messages : agrégation jour/mois/année/total, échecs séparés, accès réservé à la plateforme, destinataires masqués et aucun contenu exposé vérifiés (${passed} contrôles).`);
 } finally {
