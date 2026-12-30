@@ -2315,7 +2315,10 @@ router.post('/billing/checkout-optgateway', asyncHandler(async (req, res) => {
   preventDuplicateActivePurchase(tenant);
   const data = parseBody(z.object({
     plan: z.string().min(2).max(20),
-    method: z.enum(['card', 'mobile_money']).default('card'),
+    // La page hébergée OPT Gateway propose elle-même tous les moyens actifs : `method`
+    // n'est plus imposé (accepté pour compatibilité, mais ignoré). Seules la devise et
+    // la durée pilotent le prix de la session.
+    method: z.enum(['card', 'mobile_money']).optional(),
     currency: z.enum(['USD', 'CDF']).default('USD'),
     phone: z.string().max(40).nullable().optional(),
     months: z.coerce.number().int().min(1).max(12).optional(),
@@ -2325,7 +2328,7 @@ router.post('/billing/checkout-optgateway', asyncHandler(async (req, res) => {
   if (plan.manualOnly) throw badRequest('L’offre Université ne peut pas être réglée en ligne. Contactez notre service pour l’activation manuelle.');
   const result = await startOptgatewaySubscriptionCheckout({
     tenant, plan: plan.id, currency: data.currency, months: data.months ?? 1,
-    method: data.method, phone: data.phone ?? null,
+    phone: data.phone ?? null,
     returnUrlFor: (reference) => `${publicAppUrl()}/paiement/succes?ref=${encodeURIComponent(reference)}`,
   });
   if (!result.ok) return res.status(result.status ?? 502).json({ ok: false, error: result.error });

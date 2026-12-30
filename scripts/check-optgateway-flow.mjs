@@ -200,6 +200,32 @@ await step('carte en dollars : montant en centimes, libellé « Carte bancaire �
   assert.equal(payment.method, 'Carte bancaire');
 });
 
+await step('carte encaissée en francs : converted_from (prix USD d’origine) → facture payée', async () => {
+  calls = [];
+  paymentState = { status: 'requires_action', reference: null };
+  const invoice = makeInvoice('inv_conv', 'USD', 150); // prix d’origine : 1,50 USD
+  const conv = await opt.startOptgatewayInvoicePayment({ schoolId: SCHOOL, tenant, invoice,
+    amountMinor: 150, method: 'card',
+    returnUrlFor: (ref) => `https://schoolnet.local.test/app/paiements?ref=${encodeURIComponent(ref)}` });
+  const body = eventFor('payment.succeeded', conv.reference);
+  paymentState = { status: 'succeeded', reference: conv.reference };
+  const original = globalThis.fetch;
+  // OPT Gateway renvoie le total en CDF, et le prix d’origine (1,50 USD) dans converted_from.
+  globalThis.fetch = async (url, init) => {
+    if (String(url).includes('/v1/payments/pay_')) {
+      return { ok: true, status: 200, text: async () => JSON.stringify(paymentFor(conv.reference, {
+        amount: '4200.00', currency: 'CDF',
+        converted_from: { amount: '1.50', currency: 'USD', rate: 2800 },
+      })) };
+    }
+    return original(url, init);
+  };
+  await opt.handleOptgatewayWebhook(body, sign(body));
+  globalThis.fetch = original;
+  assert.equal(invoiceRow('inv_conv').paid_minor, 150, 'facture USD soldée malgré l’encaissement en CDF');
+  assert.equal(intentRow(conv.reference).status, 'paye');
+});
+
 await step('disponibilité : ouverte pour le Congo-Brazzaville (mobile money et carte)', async () => {
   const availability = opt.optgatewayAvailability(tenant);
   assert.equal(availability.available, true);

@@ -121,26 +121,146 @@ export async function retrievePayment({ apiKey, paymentId, baseUrl = OPT_BASE_UR
   return normalizePayment(payment);
 }
 
+/* --------------------------- Page de paiement hébergée (« Méthode 2 ») --------------------------- */
+/*
+ * Recommandée par OPT Gateway : on crée une « session de paiement » puis on redirige le
+ * client vers son `url`. La page hébergée gère elle-même le choix du moyen, le code SMS,
+ * la carte et les erreurs. La preuve reste le webhook signé `checkout.session.completed`,
+ * suivi d'une relecture par GET /v1/checkout/sessions/{id}. Statuts d'une session :
+ * open · completed · expired · cancelled.
+ */
+
+/** Vrai si l'identifiant est celui d'une session de paiement hébergée (cs_…). */
+export function isCheckoutSessionId(value) {
+  return /^cs_/.test(String(value ?? ''));
+}
+
+function normalizeSession(raw) {
+  const cf = raw?.converted_from;
+  const convertedFrom = cf && typeof cf === 'object'
+    ? { amount: cf.amount ?? null, currency: cf.currency ?? null, rate: cf.rate ?? null }
+    : null;
+  return {
+    id: raw?.id ?? null,
+    url: raw?.url ?? null,
+    status: raw?.status ?? null,
+    amount: raw?.amount ?? null,
+    currency: raw?.currency ?? null,
+    reference: raw?.reference ?? null,
+    // Moyen réellement choisi par le client sur la page hébergée (connu une fois payé).
+    method: raw?.method ?? raw?.payment?.method ?? null,
+    convertedFrom,
+  };
+}
+
+/** Libellé interne du moyen OPT Gateway (pour le reçu d'abonnement). */
+export function optMethodLabel(method) {
+  const map = { card: 'carte', mobile_money: 'mobile_money', illicocash: 'illicocash', pepele: 'pepele' };
+  return map[String(method ?? '')] ?? 'en_ligne';
+}
+
+/**
+ * Crée une session de paiement hébergée. `methods` liste les moyens proposés au client
+ * sur la page OPT Gateway (parmi illicocash, mobile_money, card, pepele). `returnUrl` est
+ * obligatoire. Le retour contient `url` : l'adresse vers laquelle rediriger le client.
+ */
+export async function createCheckoutSession({
+  apiKey, amount, currency, reference, methods, returnUrl, cancelUrl = null,
+  description = '', metadata = {}, phone = null, wallet = null, expiresInMinutes = null,
+  baseUrl = OPT_BASE_URL, fetchImpl = fetch,
+}) {
+  assertApiKey(apiKey);
+  const code = String(currency ?? '').toUpperCase();
+  const ref = String(reference ?? '').trim();
+  if (!ref) throw gatewayError('Référence de paiement requise.');
+  const list = Array.isArray(methods) ? [...new Set(methods.filter((m) => OPT_METHODS.includes(m)))] : [];
+  if (!list.length) throw gatewayError('Aucun moyen de paiement OPTGateway valide pour cette page.');
+  if (!/^https:\/\//.test(String(returnUrl ?? ''))) throw gatewayError('Adresse de retour HTTPS requise.');
+  const body = {
+    amount: formatAmount(amount, code),
+    currency: code,
+    reference: ref,
+    return_url: returnUrl,
+    methods: list,
+    description: String(description ?? '').slice(0, 200),
+    metadata,
+  };
+  if (cancelUrl && /^https:\/\//.test(String(cancelUrl))) body.cancel_url = String(cancelUrl);
+  if (phone) body.customer = { phone: normalizePhone(phone) };
+  if (wallet) body.wallet = String(wallet);
+  if (Number.isInteger(expiresInMinutes) && expiresInMinutes >= 5 && expiresInMinutes <= 1440) {
+    body.expires_in_minutes = expiresInMinutes;
+  }
+  const session = await apiCall(fetchImpl, `${baseUrl}/v1/checkout/sessions`, { apiKey, method: 'POST', body });
+  return normalizeSession(session);
+}
+
+/** Relit l'état réel d'une session de paiement hébergée auprès d'OPTGateway. */
+export async function retrieveCheckoutSession({ apiKey, sessionId, baseUrl = OPT_BASE_URL, fetchImpl = fetch }) {
+  assertApiKey(apiKey);
+  if (!/^cs_[A-Za-z0-9_-]{2,120}$/.test(String(sessionId ?? ''))) throw gatewayError('Identifiant de session OPTGateway invalide.');
+  const session = await apiCall(fetchImpl, `${baseUrl}/v1/checkout/sessions/${encodeURIComponent(sessionId)}`, { apiKey });
+  return normalizeSession(session);
+}
+
+/**
+ * Vrai seulement si la session est « completed » ET correspond exactement à la demande.
+ * Même règle que pour un paiement direct : on compare au prix d'origine (converted_from
+ * quand la carte a été encaissée en francs), jamais au montant converti.
+ */
+export function checkoutSessionSucceeded(session, expected) {
+  if (!session?.id || session.status !== 'completed') return false;
+  if (String(session.reference ?? '') !== String(expected.reference ?? '')) return false;
+  const cf = session.convertedFrom;
+  const base = cf && cf.amount != null && cf.currency
+    ? { amount: cf.amount, currency: cf.currency }
+    : { amount: session.amount, currency: session.currency };
+  return String(base.currency ?? '').toUpperCase() === String(expected.currency ?? '').toUpperCase()
+    && Math.abs(Number(base.amount) - Number(expected.amount)) < 0.005;
+}
+
 function normalizePayment(raw) {
+  // Carte encaissée en francs : OPT Gateway met le prix d'origine demandé (montant,
+  // devise, taux) dans converted_from ; le paiement global est alors en CDF.
+  const cf = raw?.converted_from;
+  const convertedFrom = cf && typeof cf === 'object'
+    ? { amount: cf.amount ?? null, currency: cf.currency ?? null, rate: cf.rate ?? null }
+    : null;
   return {
     id: raw?.id ?? null,
     status: raw?.status ?? null,
     method: raw?.method ?? null,
+    operator: raw?.operator ?? null,
     amount: raw?.amount ?? null,
     currency: raw?.currency ?? null,
     reference: raw?.reference ?? null,
     wallet: raw?.wallet ?? null,
+    // Montants de règlement (doc « Montants d'un paiement renvoyé »).
+    amountCharged: raw?.amount_charged ?? null,
+    fees: raw?.fees ?? null,
+    feesPaidBy: raw?.fees_paid_by ?? null,
+    country: raw?.country ?? null,
+    convertedFrom,
     nextAction: raw?.next_action ? { type: raw.next_action.type ?? null, url: raw.next_action.url ?? null } : null,
   };
 }
 
-/** Vrai seulement si le paiement est réussi ET correspond exactement à la demande. */
+/**
+ * Vrai seulement si le paiement est réussi ET correspond exactement à la demande.
+ * Le champ `amount` est votre prix (la commission est ajoutée au client), donc on le
+ * compare au montant attendu — jamais à `amount_charged`. Si la carte a été encaissée
+ * en francs, OPT Gateway place le prix d'origine (devise et montant) dans
+ * `converted_from` : on compare alors à ce prix-là, et jamais au montant converti.
+ */
 export function paymentSucceeded(payment, expected) {
-  return Boolean(payment?.id)
-    && payment.status === 'succeeded'
-    && String(payment.reference ?? '') === String(expected.reference ?? '')
-    && String(payment.currency ?? '').toUpperCase() === String(expected.currency ?? '').toUpperCase()
-    && Math.abs(Number(payment.amount) - Number(expected.amount)) < 0.005;
+  if (!payment?.id || payment.status !== 'succeeded') return false;
+  if (String(payment.reference ?? '') !== String(expected.reference ?? '')) return false;
+  const cf = payment.convertedFrom;
+  const base = cf && cf.amount != null && cf.currency
+    ? { amount: cf.amount, currency: cf.currency }
+    : { amount: payment.amount, currency: payment.currency };
+  return String(base.currency ?? '').toUpperCase() === String(expected.currency ?? '').toUpperCase()
+    && Math.abs(Number(base.amount) - Number(expected.amount)) < 0.005;
 }
 
 /** Identifiant du paiement porté par un événement webhook (le reste est relu via l'API). */

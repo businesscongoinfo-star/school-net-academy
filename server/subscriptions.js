@@ -12,7 +12,10 @@
 import crypto from 'node:crypto';
 import { all, run, get, now, uid } from './db.js';
 import { fromMinor, toMinor } from './money.js';
-import { createPayment, paymentSucceeded, retrievePayment, normalizePhone } from './gateways/optgateway.js';
+import {
+  createCheckoutSession, retrieveCheckoutSession, checkoutSessionSucceeded, isCheckoutSessionId,
+  paymentSucceeded, retrievePayment, normalizePhone, optMethodLabel, OPT_METHODS,
+} from './gateways/optgateway.js';
 import { publicAppUrl } from './env.js';
 import { convert, planById } from './platform.js';
 import { monerailsConfig, publicMonerailsCheckoutUrl } from './momo.js';
@@ -279,7 +282,7 @@ export function subscriptionPaymentMismatch(intent, object, { requireAmount = fa
 }
 
 /** Active l'abonnement d'une intention payée. Idempotent. */
-export function activateFromIntent(intent) {
+export function activateFromIntent(intent, { methodLabel = null } = {}) {
   const tenant = get('SELECT * FROM tenants WHERE id = ?', intent.school_id);
   if (!tenant) return { ok: false, error: 'Établissement introuvable.' };
   if (intent.status === 'paye') return { ok: true, alreadyConfirmed: true, tenant };
@@ -292,8 +295,12 @@ export function activateFromIntent(intent) {
   } catch (error) {
     return { ok: false, error: String(error?.message ?? error) };
   }
+  // Page hébergée : le moyen est celui relu chez OPT (methodLabel). Flux direct historique :
+  // il figure dans le payload. À défaut, « en_ligne ».
+  const resolvedMethod = methodLabel
+    ?? (payload.flow === 'checkout_session' ? 'en_ligne' : (payload.method === 'card' ? 'carte' : 'mobile_money'));
   const subscription = activateSubscription({
-    tenant, plan, method: payload.method === 'card' ? 'carte' : 'mobile_money', phone: intent.msisdn ?? null, months,
+    tenant, plan, method: resolvedMethod, phone: intent.msisdn ?? null, months,
     currencyOverride: intent.currency ?? null,
     amountFcfaOverride: Number.isSafeInteger(payload.amountFcfa) && payload.amountFcfa >= 0 ? payload.amountFcfa : null,
     amountLocalOverride: Number.isFinite(payload.amountLocal) && payload.amountLocal >= 0 ? payload.amountLocal : null,
@@ -460,12 +467,18 @@ function safeOptgatewayUrl(value) {
 }
 
 /**
- * Ouvre un paiement par carte OPT Gateway pour un abonnement (USD ou CDF).
- * Seule la relecture chez OPT Gateway (ou le webhook signé, suivi d'une relecture)
- * active l'abonnement. Une seule demande en attente à la fois.
+ * Ouvre une page de paiement hébergée OPT Gateway (« Méthode 2 ») pour un abonnement.
+ * On crée une session de paiement proposant les moyens actifs du pays (carte, mobile
+ * money, et illicocash/Pepele si la passerelle les active), puis on renvoie son adresse
+ * (`url`) : la direction y choisit son moyen et paie. La page hébergée gère le numéro, le
+ * code SMS, la carte et les erreurs. Seule la relecture chez OPT Gateway (ou le webhook
+ * signé `checkout.session.completed`, suivi d'une relecture) active l'abonnement. Une
+ * seule demande en attente à la fois.
  */
 export async function startOptgatewaySubscriptionCheckout({
-  tenant, plan, currency, months = 1, returnUrlFor, method = 'card', phone = null,
+  tenant, plan, currency, months = 1, returnUrlFor, phone = null,
+  // `method` est conservé pour compatibilité : la page hébergée propose tous les moyens actifs.
+  method = null, // eslint-disable-line no-unused-vars
 }) {
   const planInfo = planById(plan);
   if (!planInfo) return { ok: false, status: 400, error: 'Offre inconnue.' };
@@ -473,46 +486,34 @@ export async function startOptgatewaySubscriptionCheckout({
     return { ok: false, status: 400, error: 'L’offre Université se souscrit sur demande et ne peut pas être payée en ligne.' };
   }
   const country = String(tenant?.country_code ?? '').toUpperCase();
-  // Plus de restriction codée en dur sur le pays : la disponibilité d'OPT Gateway
-  // découle de la règle pays (passerelle assignée + prête), contrôlée plus bas via
-  // optgatewayUsable(). Un pays sans passerelle OPT configurée est refusé à ce stade.
+  // Disponibilité pilotée par la règle pays (passerelle assignée + prête), sans code en dur.
   if (!countryOnline(country)) {
     return { ok: false, status: 409, error: `Le paiement en ligne est momentanément fermé pour ${onlineCountryName(country)}.` };
   }
-  if (method !== 'card' && method !== 'mobile_money') {
-    return { ok: false, status: 400, error: 'Moyen de paiement non proposé pour cette passerelle.' };
+  // Moyens proposés sur la page hébergée : ceux que le super-administrateur a activés
+  // pour ce pays. Un pays sans passerelle OPT prête est refusé ici.
+  const methods = OPT_METHODS.filter((m) => optgatewayUsable(country, m).length > 0);
+  if (!methods.length) {
+    return { ok: false, status: 409, error: 'Le paiement en ligne n’est pas encore activé pour votre pays. Contactez notre équipe.' };
   }
-  const [gateway] = optgatewayUsable(country, method);
-  if (!gateway) {
-    return { ok: false, status: 409, error: method === 'card'
-      ? 'Le paiement par carte n’est pas encore activé pour votre pays. Contactez notre équipe.'
-      : 'Le paiement Mobile Money n’est pas encore activé pour votre pays. Contactez notre équipe.' };
-  }
-  // Mobile money : OPT Gateway encaisse en CDF uniquement.
-  const effectiveCurrency = method === 'mobile_money' ? 'CDF' : currency;
-  const quote = optgatewayCardQuote(planInfo, effectiveCurrency, months);
+  const [gateway] = optgatewayUsable(country, methods[0]);
+  const quote = optgatewayCardQuote(planInfo, currency, months);
   if (!quote) return { ok: false, status: 400, error: 'Devise non prise en charge : choisissez USD ou CDF.' };
-  if (method === 'mobile_money') {
-    if (quote.amountMinor < OPT_MOBILE_MONEY_MIN_CDF || quote.amountMinor > OPT_MOBILE_MONEY_MAX_CDF) {
-      return { ok: false, status: 400, error: 'Ce montant dépasse le plafond Mobile Money (1 000 000 CDF) : réglez par carte en dollars.' };
-    }
-    if (!phone) return { ok: false, status: 400, error: 'Numéro Mobile Money requis.' };
-  }
+
+  // Le numéro n'est qu'un pré-remplissage : la page hébergée le demande au besoin.
   let normalizedPhone = null;
-  if (method === 'mobile_money') {
-    try { normalizedPhone = normalizePhone(phone); } catch { return { ok: false, status: 400, error: 'Numéro Mobile Money invalide : format international requis (+243…).' }; }
-  }
+  if (phone) { try { normalizedPhone = normalizePhone(phone); } catch { normalizedPhone = null; } }
 
   // Relecture chez OPT avant tout refus : une demande expirée, refusée ou déjà payée ne bloque plus l'école.
   const released = await releaseWaitingOptgatewaySubscriptions(tenant.id);
-  // Si la relecture vient d'activer un abonnement, on ne crée pas un second paiement.
+  // Si la relecture vient d'activer un abonnement, on ne crée pas une seconde demande.
   if (released.some((item) => item.state === 'paye')) {
     return { ok: false, status: 409, error: 'Votre abonnement vient d’être activé par la confirmation d’OPT Gateway. Consultez ses dates dans l’espace Abonnement.' };
   }
   const waiting = waitingOptgatewaySubscriptionRows(tenant.id)[0];
   if (waiting) {
     const minutes = Math.round(OPTGATEWAY_PENDING_WINDOW_MS / 60000);
-    return { ok: false, status: 409, error: `Un paiement d’abonnement est déjà en attente (référence ${waiting.reference}). OPT Gateway ne l’a pas encore confirmé. Validez la demande sur votre téléphone ; sans confirmation, une nouvelle demande sera possible ${minutes} minutes après la première.` };
+    return { ok: false, status: 409, error: `Un paiement d’abonnement est déjà en attente (référence ${waiting.reference}). OPT Gateway ne l’a pas encore confirmé. Terminez le paiement sur la page OPT Gateway ; sans confirmation, une nouvelle demande sera possible ${minutes} minutes après la première.` };
   }
 
   const credentials = gatewayCredentials(gateway.id);
@@ -523,7 +524,7 @@ export async function startOptgatewaySubscriptionCheckout({
   const payload = {
     kind: 'subscription', planId: planInfo.id, months: quote.termMonths, tenantName: tenant.name,
     amountFcfa: quote.fcfa, amountLocal: quote.amountMajor, gatewayId: gateway.id,
-    method, methodLabel: method === 'card' ? 'Carte bancaire' : 'Mobile Money',
+    flow: 'checkout_session', methods, methodLabel: 'OPT Gateway',
   };
   run(
     `INSERT INTO payment_intents (id, reference, school_id, invoice_id, student_id, provider, msisdn,
@@ -532,18 +533,20 @@ export async function startOptgatewaySubscriptionCheckout({
     intentId, reference, tenant.id, normalizedPhone, quote.amountMinor, quote.currency, JSON.stringify(payload), timestamp, timestamp,
   );
 
-  let payment;
+  const returnUrl = typeof returnUrlFor === 'function' ? returnUrlFor(reference) : null;
+  let session;
   try {
-    payment = await createPayment({
+    session = await createCheckoutSession({
       apiKey: credentials.apiKey,
       amount: fromMinor(quote.amountMinor, quote.currency),
       currency: quote.currency,
       reference,
-      method,
-      phone: normalizedPhone,
+      methods,
+      returnUrl,
       description: `Abonnement ${planInfo.name} · ${quote.termMonths} mois`,
       metadata: { kind: 'subscription', intent: reference },
-      returnUrl: method === 'card' && typeof returnUrlFor === 'function' ? returnUrlFor(reference) : null,
+      phone: normalizedPhone,
+      expiresInMinutes: Math.round(OPTGATEWAY_PENDING_WINDOW_MS / 60000),
     });
   } catch (error) {
     run(`UPDATE payment_intents SET status = 'echec', payload = ?, updated_at = ? WHERE id = ?`,
@@ -551,17 +554,15 @@ export async function startOptgatewaySubscriptionCheckout({
       now(), intentId);
     return { ok: false, status: error.status && error.status < 500 ? 400 : 502, error: String(error.message).slice(0, 240) };
   }
-  const checkoutUrl = method === 'card'
-    ? safeOptgatewayUrl(payment.nextAction?.type === 'redirect' ? payment.nextAction.url : null)
-    : (payment.id ? returnUrlFor?.(reference) ?? null : null);
-  if (!payment.id || !checkoutUrl) {
+  const checkoutUrl = safeOptgatewayUrl(session.url);
+  if (!session.id || !isCheckoutSessionId(session.id) || !checkoutUrl) {
     run(`UPDATE payment_intents SET status = 'echec', payload = ?, updated_at = ? WHERE id = ?`,
-      JSON.stringify({ ...payload, failure: { code: 'lien', message: 'Lien de paiement OPT Gateway absent ou non reconnu.', at: now() } }),
+      JSON.stringify({ ...payload, failure: { code: 'lien', message: 'Session de paiement OPT Gateway absente ou non reconnue.', at: now() } }),
       now(), intentId);
     return { ok: false, status: 502, error: 'OPT Gateway n’a pas renvoyé de page de paiement sécurisée. Aucun lien ne sera ouvert.' };
   }
   run(`UPDATE payment_intents SET external_ref = ?, payload = ?, updated_at = ? WHERE id = ?`,
-    payment.id, JSON.stringify({ ...payload, providerStatus: payment.status, nextAction: payment.nextAction }).slice(0, 4000),
+    session.id, JSON.stringify({ ...payload, providerStatus: session.status }).slice(0, 4000),
     now(), intentId);
   return {
     ok: true, reference, url: checkoutUrl, amount: quote.amountMinor, currency: quote.currency,
@@ -625,24 +626,33 @@ async function reconcileOptgatewaySubscription(intent) {
   try { payload = JSON.parse(intent.payload || '{}'); } catch { /* ancien format */ }
   const credentials = gatewayCredentials(payload.gatewayId);
   if (!credentials?.apiKey) return { ok: false, state: 'indetermine', error: 'Passerelle OPT Gateway introuvable.' };
-  let payment;
+  // La référence pilote la relecture : session hébergée (cs_…) ou paiement direct (ancien flux).
+  const usingSession = isCheckoutSessionId(intent.external_ref);
+  let outcome;
   try {
-    payment = await retrievePayment({ apiKey: credentials.apiKey, paymentId: intent.external_ref });
+    outcome = usingSession
+      ? await retrieveCheckoutSession({ apiKey: credentials.apiKey, sessionId: intent.external_ref })
+      : await retrievePayment({ apiKey: credentials.apiKey, paymentId: intent.external_ref });
   } catch (error) {
     return { ok: false, state: 'indetermine', error: `OPT Gateway injoignable : ${String(error?.message ?? error).slice(0, 120)}` };
   }
   const expected = { reference: intent.reference, currency: intent.currency, amount: fromMinor(intent.amount_minor, intent.currency) };
-  if (paymentSucceeded(payment, expected)) {
-    const activated = activateFromIntent(intent);
+  const succeeded = usingSession ? checkoutSessionSucceeded(outcome, expected) : paymentSucceeded(outcome, expected);
+  if (succeeded) {
+    const activated = activateFromIntent(intent, usingSession ? { methodLabel: optMethodLabel(outcome.method) } : {});
     return activated.ok
       ? { ok: true, state: 'paye', activated }
       : { ok: false, state: 'incoherent', error: activated.error ?? 'Activation impossible.' };
   }
-  if (payment?.status === 'succeeded') {
+  // Statut final positif mais différent de la demande : incohérent (jamais activé).
+  const positive = usingSession ? outcome?.status === 'completed' : outcome?.status === 'succeeded';
+  if (positive) {
     return { ok: false, state: 'incoherent', error: 'Paiement OPT Gateway réussi mais différent de la demande (référence, devise ou montant).' };
   }
-  if (['failed', 'expired', 'cancelled'].includes(payment?.status)) {
-    const failure = noteIntentFailure(intent, { code: payment.status, message: null });
+  // Session : open · completed · expired · cancelled (pas de « failed »). Paiement : + failed.
+  const failedStatuses = usingSession ? ['expired', 'cancelled'] : ['failed', 'expired', 'cancelled'];
+  if (failedStatuses.includes(outcome?.status)) {
+    const failure = noteIntentFailure(intent, { code: outcome.status, message: null });
     return { ok: false, state: 'echec', failure };
   }
   return { ok: false, state: 'en_attente' };

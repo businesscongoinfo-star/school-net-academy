@@ -104,23 +104,24 @@ export function Billing() {
       return;
     }
     if (usingOptCard || usingOptMobile) {
-      if (usingOptMobile && phone.trim().length < 6) {
-        setError('Saisissez le numéro Mobile Money qui recevra la demande de paiement.');
-        return;
-      }
       setPending(true);
       try {
+        // Page hébergée OPT Gateway : on ne crée qu'une session (devise + prix) ; la page
+        // propose elle-même carte, mobile money et autres moyens, et collecte le numéro si besoin.
+        // Mobile Money est encaissé en CDF ; la carte suit la devise choisie.
         const result = await post<{ url: string; reference: string }>(
           '/platform/billing/checkout-optgateway',
-          usingOptMobile
-            ? { plan: planId, method: 'mobile_money', currency: 'CDF', phone: phone.trim() }
-            : { plan: planId, method: 'card', currency: optCurrency },
+          {
+            plan: planId,
+            currency: usingOptMobile ? 'CDF' : optCurrency,
+            ...(phone.trim() ? { phone: phone.trim() } : {}),
+          },
         );
         preserveAuthForNextNavigation();
         window.location.assign(result.url);
         return;
       } catch (err) {
-        setError(err instanceof ApiError ? err.message : 'Ouverture du paiement par carte impossible.');
+        setError(err instanceof ApiError ? err.message : 'Ouverture du paiement en ligne impossible.');
       } finally {
         setPending(false);
       }
@@ -360,7 +361,7 @@ export function Billing() {
               <Smartphone size={16} />
               <div>
                 <strong>Mobile Money · OPT Gateway</strong>
-                <p className="small">{__snaT('Le montant est encaissé en francs congolais ({value1}). Vous recevrez une demande de confirmation sur votre téléphone ; l’abonnement s’active après validation.', { value1: optCard.prices[selected.id]?.CDF != null ? formatCurrency(optCard.prices[selected.id]?.CDF ?? 0, 'CDF') : '—' })}</p>
+                <p className="small">{__snaT('Le montant est encaissé en francs congolais ({value1}). Vous êtes redirigé vers la page de paiement sécurisée OPT Gateway, où vous choisissez Mobile Money (ou un autre moyen) ; l’abonnement s’active après confirmation.', { value1: optCard.prices[selected.id]?.CDF != null ? formatCurrency(optCard.prices[selected.id]?.CDF ?? 0, 'CDF') : '—' })}</p>
               </div>
             </div>
           )}
@@ -394,7 +395,7 @@ export function Billing() {
           )}
           {online && !optCard && <MonerailsCoverage schoolCountry={data?.tenant?.countryCode ?? user?.tenant?.countryCode} />}
           {effectiveMethod === 'mobile_money' && (
-            <Field label={usingOptMobile ? 'Numéro Mobile Money' : 'Numéro Mobile Money (facultatif)'} hint={usingOptMobile ? 'Le numéro qui recevra la demande de confirmation OPT Gateway.' : 'Pré-rempli sur la page de paiement ; vous pourrez le corriger.'}>
+            <Field label="Numéro Mobile Money (facultatif)" hint="Pré-rempli sur la page de paiement OPT Gateway ; vous pourrez le corriger.">
               <Input value={phone} onChange={(event) => setPhone(event.target.value)} placeholder="+242 06 000 00 00" />
             </Field>
           )}
