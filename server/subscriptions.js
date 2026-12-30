@@ -425,18 +425,21 @@ export function optgatewayCardQuote(plan, currency, requestedMonths = 1) {
   return { currency: code, amountMajor: major, amountMinor: minor, fcfa, termMonths };
 }
 
-/** Carte OPT disponible pour cet établissement : RDC, pays ouvert, passerelle prête pour la carte. */
+/**
+ * Carte OPT disponible pour cet établissement : le pays est ouvert à
+ * l'encaissement en ligne et le super-administrateur a configuré, pour ce pays,
+ * une passerelle OPT Gateway prête pour la carte (clé + secret). Piloté par la
+ * règle pays, sans code en dur : OPT s'applique partout où elle est assignée.
+ */
 export function optgatewayCardAvailable(tenant) {
   const country = String(tenant?.country_code ?? '').toUpperCase();
-  return country === OPT_CARD_COUNTRY && countryOnline(country)
-    && optgatewayUsable(country, 'card').length > 0;
+  return countryOnline(country) && optgatewayUsable(country, 'card').length > 0;
 }
 
-/** Mobile money OPT disponible (RDC, passerelle prête pour le mobile money). */
+/** Mobile money OPT disponible : règle pays + passerelle OPT prête pour le mobile money. */
 export function optgatewayMobileMoneyAvailable(tenant) {
   const country = String(tenant?.country_code ?? '').toUpperCase();
-  return country === OPT_CARD_COUNTRY && countryOnline(country)
-    && optgatewayUsable(country, 'mobile_money').length > 0;
+  return countryOnline(country) && optgatewayUsable(country, 'mobile_money').length > 0;
 }
 
 function optgatewayReference() {
@@ -470,9 +473,9 @@ export async function startOptgatewaySubscriptionCheckout({
     return { ok: false, status: 400, error: 'L’offre Université se souscrit sur demande et ne peut pas être payée en ligne.' };
   }
   const country = String(tenant?.country_code ?? '').toUpperCase();
-  if (country !== OPT_CARD_COUNTRY) {
-    return { ok: false, status: 400, error: 'Le paiement par carte en dollars ou en francs congolais est réservé aux établissements de RDC.' };
-  }
+  // Plus de restriction codée en dur sur le pays : la disponibilité d'OPT Gateway
+  // découle de la règle pays (passerelle assignée + prête), contrôlée plus bas via
+  // optgatewayUsable(). Un pays sans passerelle OPT configurée est refusé à ce stade.
   if (!countryOnline(country)) {
     return { ok: false, status: 409, error: `Le paiement en ligne est momentanément fermé pour ${onlineCountryName(country)}.` };
   }
