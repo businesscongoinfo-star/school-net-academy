@@ -63,6 +63,9 @@ export const DEFAULT_CONTENT: SiteContent = {
   partners: [],
   illustrations: [
     { src: '/images/campus-3d.webp', alt: 'Illustration 3D : campus connecté avec tableaux de bord de présences, résultats, carte scolaire et paiements' },
+    { src: '/images/campus-3d-teacher.webp', alt: 'Illustration 3D : enseignant faisant l’appel sur tablette, avec présences, notes et emploi du temps' },
+    { src: '/images/campus-3d-family.webp', alt: 'Illustration 3D : un parent et son enfant consultent bulletin, reçu de paiement et carte scolaire sur mobile' },
+    { src: '/images/campus-3d-univ.webp', alt: 'Illustration 3D : remise de diplôme universitaire avec progression des crédits LMD et facultés' },
     { src: '/images/ecoliers-classe.jpg', alt: 'Écoliers en uniforme étudiant ensemble en classe' },
     { src: '/images/ecoliers-campus.jpg', alt: 'Écoliers en uniforme dans une cour d’école africaine' },
     { src: '/images/campus-community.webp', alt: 'Des étudiants échangent autour d’un ordinateur dans une bibliothèque' },
