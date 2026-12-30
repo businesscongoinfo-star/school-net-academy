@@ -62,6 +62,7 @@ export const DEFAULT_CONTENT: SiteContent = {
   },
   partners: [],
   illustrations: [
+    { src: '/images/campus-3d.webp', alt: 'Illustration 3D : campus connecté avec tableaux de bord de présences, résultats, carte scolaire et paiements' },
     { src: '/images/ecoliers-classe.jpg', alt: 'Écoliers en uniforme étudiant ensemble en classe' },
     { src: '/images/ecoliers-campus.jpg', alt: 'Écoliers en uniforme dans une cour d’école africaine' },
     { src: '/images/campus-community.webp', alt: 'Des étudiants échangent autour d’un ordinateur dans une bibliothèque' },
