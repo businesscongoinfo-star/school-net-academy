@@ -8377,3 +8377,28 @@ a.media-support-name:hover { text-decoration: underline; }
 .auth-form .input:focus-visible,
 .auth-form .auth-password-toggle:focus-visible,
 .auth-form .auth-back:focus-visible { outline-color: var(--accent); }
+
+/* ------------------------------------------------------------------
+   POLISH v4 — états « sélectionné / recommandé » en teal.
+   Les cartes d'offre et de moyen de paiement utilisaient encore le
+   bleu marine historique (--primary) pour la sélection, en décalage
+   avec l'identité teal (barre latérale, boutons, badges). On aligne
+   la bordure, le fond doux, l'ombre de focus et le bandeau « populaire »
+   sur l'accent, comme la grille tarifaire publique le fait déjà.
+   ------------------------------------------------------------------ */
+.plan-tile.active {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px rgba(21, 176, 137, 0.14), var(--shadow-md);
+}
+.plan-card.active {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  box-shadow: 0 0 0 3px rgba(21, 176, 137, 0.14);
+}
+.plan-card.popular { border-left-color: var(--accent); }
+.plan-flag { background: var(--accent); color: var(--accent-ink); }
+.method-card.active {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  box-shadow: 0 0 0 3px rgba(21, 176, 137, 0.12);
+}
