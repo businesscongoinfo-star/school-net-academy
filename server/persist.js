@@ -15,7 +15,50 @@ import fs from 'node:fs';
 import path from 'node:path';
 import zlib from 'node:zlib';
 import { rest, supabaseConfigured, logEvent } from './supabase.js';
+import { DatabaseSync } from 'node:sqlite';
 import { db, dbFile, isDirty, clearDirty, closeDatabase } from './db.js';
+
+/**
+ * Tables purement éphémères (journaux, métriques) : elles grossissent vite et ne
+ * sont pas des données métier. On les vide **dans la copie** envoyée à Supabase
+ * (jamais dans la base active) pour garder l'instantané léger — un instantané
+ * trop volumineux ne pouvait plus être lu/écrit sur le plan gratuit, ce qui
+ * bloquait la connexion. Les données métier ne sont jamais touchées ici.
+ */
+// Plafonds par table (nombre de lignes conservées) dans la COPIE envoyée à
+// Supabase. Les files d'envoi (email/SMS) gardent EN PLUS toutes les lignes non
+// envoyées, pour ne jamais perdre une relance en attente.
+const SNAPSHOT_KEEP = {
+  platform_metrics: 2000,
+  login_events: 1000,
+  audit_log: 1000,
+  email_outbox: 150,
+  sms_outbox: 150,
+};
+
+function pruneSnapshotFile(file) {
+  let snap;
+  try {
+    snap = new DatabaseSync(file);
+    const has = (t) => Boolean(snap.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?").get(t));
+    const cols = (t) => snap.prepare(`PRAGMA table_info("${t}")`).all().map((r) => r.name);
+    const run = (sql) => { try { snap.exec(sql); } catch (e) { console.error('[persist] purge partielle ignorée :', e?.message ?? e); } };
+    for (const [t, keep] of Object.entries(SNAPSHOT_KEEP)) {
+      if (!has(t)) continue;
+      const keepPending = (t === 'email_outbox' || t === 'sms_outbox') && cols(t).includes('status');
+      // Garde les `keep` lignes les plus récentes (par rowid), et pour les files
+      // d'envoi, garde aussi toutes les lignes encore à traiter (status <> 'sent').
+      const guard = keepPending ? "status = 'sent' AND " : '';
+      run(`DELETE FROM "${t}" WHERE ${guard}rowid NOT IN (SELECT rowid FROM "${t}" ORDER BY rowid DESC LIMIT ${keep})`);
+    }
+    run('VACUUM');
+  } catch (error) {
+    // La purge n'est qu'une optimisation : en cas d'échec, on publie la copie complète.
+    console.error('[persist] purge de l’instantané ignorée :', error?.message ?? error);
+  } finally {
+    try { snap?.close(); } catch { /* déjà fermé */ }
+  }
+}
 
 /**
  * Identifiant de l'instantané. Deux déploiements distincts (Vercel et Render,
@@ -550,6 +593,8 @@ async function publishSnapshot() {
   try {
     fs.rmSync(target, { force: true });
     db.exec(`VACUUM INTO '${target.replace(/'/g, "''")}'`);
+    // Allège la COPIE (jamais la base active) avant l'envoi : journaux et métriques retirés.
+    pruneSnapshotFile(target);
     const raw = fs.readFileSync(target);
     const payload = zlib.gzipSync(raw, { level: 6 }).toString('base64');
     const version = Math.max(Date.now(), localVersion + 1);
