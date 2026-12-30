@@ -50,14 +50,20 @@ let state = { status: 'open', method: 'card' };
 let calls = [];
 const created = {};
 const sessionIdOf = (reference) => `cs_${reference}`;
+const paymentIdOf = (reference) => `pay_${reference}`;
+// La vraie API ne met PAS le moyen sur la session : elle expose payment_id (une fois
+// « completed »), et le moyen se relit sur le paiement lié (GET /v1/payments/{id}).
 const sessionFor = (reference, overrides = {}) => ({
   id: sessionIdOf(reference),
+  object: 'checkout.session',
   url: `https://pay.optgateway.com/pay/${sessionIdOf(reference)}`,
   status: state.status,
   amount: created[reference]?.amount ?? '0',
   currency: created[reference]?.currency ?? 'USD',
   reference,
-  method: state.method,
+  methods: ['card', 'mobile_money'],
+  payment_id: state.status === 'completed' ? paymentIdOf(reference) : null,
+  completed_at: state.status === 'completed' ? new Date().toISOString() : null,
   ...overrides,
 });
 globalThis.fetch = async (url, init = {}) => {
@@ -67,10 +73,16 @@ globalThis.fetch = async (url, init = {}) => {
     const body = JSON.parse(init.body);
     created[body.reference] = { amount: body.amount, currency: body.currency };
     // Une session créée est « open » quel que soit l'état de suivi du test.
-    return json(200, sessionFor(body.reference, { status: 'open' }));
+    return json(201, sessionFor(body.reference, { status: 'open', payment_id: null, completed_at: null }));
   }
-  const match = String(url).match(/\/v1\/checkout\/sessions\/cs_(.+)$/);
-  if (match) return json(200, sessionFor(match[1], { ...(state.overrides ?? {}) }));
+  const session = String(url).match(/\/v1\/checkout\/sessions\/cs_(.+)$/);
+  if (session) return json(200, sessionFor(session[1], { ...(state.overrides ?? {}) }));
+  const payment = String(url).match(/\/v1\/payments\/pay_(.+)$/);
+  if (payment) return json(200, {
+    id: paymentIdOf(payment[1]), object: 'payment', status: 'succeeded',
+    method: state.method, reference: payment[1],
+    amount: created[payment[1]]?.amount ?? '0', currency: created[payment[1]]?.currency ?? 'USD',
+  });
   return json(404, { error: { code: 'not_found', message: 'inconnu' } });
 };
 

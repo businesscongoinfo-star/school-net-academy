@@ -14,7 +14,7 @@ import { all, run, get, now, uid } from './db.js';
 import { fromMinor, toMinor } from './money.js';
 import {
   createCheckoutSession, retrieveCheckoutSession, checkoutSessionSucceeded, isCheckoutSessionId,
-  paymentSucceeded, retrievePayment, normalizePhone, optMethodLabel, OPT_METHODS,
+  paymentSucceeded, retrievePayment, normalizePhone, sessionMethodLabel, OPT_METHODS,
 } from './gateways/optgateway.js';
 import { publicAppUrl } from './env.js';
 import { convert, planById } from './platform.js';
@@ -639,7 +639,10 @@ async function reconcileOptgatewaySubscription(intent) {
   const expected = { reference: intent.reference, currency: intent.currency, amount: fromMinor(intent.amount_minor, intent.currency) };
   const succeeded = usingSession ? checkoutSessionSucceeded(outcome, expected) : paymentSucceeded(outcome, expected);
   if (succeeded) {
-    const activated = activateFromIntent(intent, usingSession ? { methodLabel: optMethodLabel(outcome.method) } : {});
+    const methodLabel = usingSession
+      ? await sessionMethodLabel({ apiKey: credentials.apiKey, session: outcome })
+      : null;
+    const activated = activateFromIntent(intent, methodLabel ? { methodLabel } : {});
     return activated.ok
       ? { ok: true, state: 'paye', activated }
       : { ok: false, state: 'incoherent', error: activated.error ?? 'Activation impossible.' };

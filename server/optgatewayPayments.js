@@ -19,7 +19,7 @@ import { confirmResourcePurchase, failResourcePurchase, RESOURCE_PURCHASE_KIND }
 import { confirmAdmissionOptgateway, failAdmissionOptgatewayPayment } from './admissionOptgateway.js';
 import {
   createPayment, retrievePayment, paymentSucceeded, paymentIdFromEvent,
-  retrieveCheckoutSession, checkoutSessionSucceeded, isCheckoutSessionId, optMethodLabel,
+  retrieveCheckoutSession, checkoutSessionSucceeded, isCheckoutSessionId, sessionMethodLabel,
   verifyWebhookSignature, decideOptgatewayEvent, normalizePhone,
 } from './gateways/optgateway.js';
 
@@ -255,7 +255,10 @@ export async function refreshOptgatewayIntent(intent) {
   if (succeeded) {
     // Abonnement de l'école : activé seulement après relecture du montant exact.
     if (intent.invoice_id == null && stored.kind === 'subscription') {
-      const activated = activateFromIntent(intent, usingSession ? { methodLabel: optMethodLabel(outcome.method) } : {});
+      const methodLabel = usingSession
+        ? await sessionMethodLabel({ apiKey: credentials.apiKey, session: outcome })
+        : null;
+      const activated = activateFromIntent(intent, methodLabel ? { methodLabel } : {});
       if (!activated.ok) return { status: 'incoherent', error: activated.error ?? 'Activation impossible.' };
       return { status: 'paye', alreadyConfirmed: Boolean(activated.alreadyConfirmed) };
     }
