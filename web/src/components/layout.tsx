@@ -97,7 +97,7 @@ const SECTIONS: { title: string; items: NavItem[] }[] = [
       { to: '/app/paiements-avances?onglet=encaissements', label: 'Encaissements & retraits', icon: Banknote, roles: ['admin', 'staff'], module: 'finance', service: 'paiements', permission: 'finance.manage' },
       { to: '/app/resultats', label: 'Résultats', icon: Award, roles: ['admin', 'teacher', 'parent', 'staff'], module: 'grades', service: 'notes' },
       { to: '/app/examens-nationaux', label: 'Examens nationaux', icon: ClipboardList, roles: ['admin'] },
-      { to: '/app/abonnement', label: 'Abonnement', icon: BadgeDollarSign, roles: ['admin'] },
+      { to: '/app/abonnement', label: 'Abonnement', icon: BadgeDollarSign, roles: ['admin', 'staff'], permission: 'finance.manage' },
       { to: '/app/assistance', label: 'Assistance', icon: LifeBuoy, roles: ['admin', 'parent', 'teacher', 'staff'] },
     ],
   },
@@ -279,6 +279,9 @@ export function AppShell() {
       : access?.status === 'actif'
         ? 'Abonnement actif'
         : null;
+  // Seule la direction (admin) ou un personnel autorisé (droit « finance.manage »)
+  // peut ouvrir et gérer l'abonnement. Les familles et les enseignants n'y accèdent pas.
+  const canManageBilling = hasStaffPermission(user, 'finance.manage');
 
   const handleLogout = async () => {
     await logout();
@@ -353,7 +356,7 @@ export function AppShell() {
             <BellRing size={17} />
             <span>{t('Sonnerie')}</span>
           </NavLink>
-          {trialLabel && (
+          {trialLabel && canManageBilling && (
             <NavLink to="/app/abonnement" className={clsx('sidebar-plan', access?.blocked && 'danger')}>
               <Sparkles size={14} />
               <span className="grow">{trialLabel}</span>

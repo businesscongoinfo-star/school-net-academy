@@ -1,6 +1,7 @@
 import crypto from 'node:crypto';
 import { readContent, writeSection, DEFAULT_CONTENT } from '../content.js';
 import { CUSTOM_ROLE_BASES, customRoleById, listCustomRoles, newCustomRoleId } from '../platform-roles.js';
+import { userHasStaffPermission } from '../roles.js';
 import { Router } from 'express';
 import { z } from 'zod';
 import { all, get, run, now, uid, db } from '../db.js';
@@ -2172,6 +2173,10 @@ router.post('/financial-records/:kind/:id/:action', requirePlatform('owner'), as
 /** Espace facturation de l'établissement connecté. */
 router.get('/billing', asyncHandler(async (req, res) => {
   if (!req.user) return res.status(401).json({ error: 'Non authentifié.' });
+  // L'abonnement de l'établissement ne regarde que la direction (admin) et le
+  // personnel explicitement autorisé (droit « finance.manage »). Les familles et
+  // les enseignants n'y ont pas accès.
+  if (!userHasStaffPermission(req.user, 'finance.manage')) throw forbidden();
   const tenant = req.user.tenantId ? get('SELECT * FROM tenants WHERE id = ?', req.user.tenantId) : null;
   if (!tenant) {
     return res.json({
@@ -2264,7 +2269,7 @@ router.get('/billing', asyncHandler(async (req, res) => {
  */
 router.post('/billing/checkout', asyncHandler(async (req, res) => {
   if (!req.user) return res.status(401).json({ error: 'Non authentifié.' });
-  if (req.user.role !== 'admin') throw forbidden();
+  if (!userHasStaffPermission(req.user, 'finance.manage')) throw forbidden();
   const tenant = req.user.tenantId ? get('SELECT * FROM tenants WHERE id = ?', req.user.tenantId) : null;
   if (!tenant) throw badRequest('Aucun établissement associé à ce compte.');
   if (String(tenant.country_code ?? '').toUpperCase() === 'CD') throw badRequest('Pour la RDC, les encaissements en ligne passent par OPT Gateway : utilisez le paiement OPT Gateway.');
@@ -2296,7 +2301,7 @@ router.post('/billing/checkout', asyncHandler(async (req, res) => {
  */
 router.post('/billing/checkout-optgateway', asyncHandler(async (req, res) => {
   if (!req.user) return res.status(401).json({ error: 'Non authentifié.' });
-  if (req.user.role !== 'admin') throw forbidden();
+  if (!userHasStaffPermission(req.user, 'finance.manage')) throw forbidden();
   const tenant = req.user.tenantId ? get('SELECT * FROM tenants WHERE id = ?', req.user.tenantId) : null;
   if (!tenant) throw badRequest('Aucun établissement associé à ce compte.');
   if (!tenantFeatureEnabled(tenant.id, 'abonnement_saas_en_ligne')) {
@@ -2336,7 +2341,7 @@ router.post('/billing/checkout-optgateway', asyncHandler(async (req, res) => {
  */
 router.post('/billing/pay', asyncHandler(async (req, res) => {
   if (!req.user) return res.status(401).json({ error: 'Non authentifié.' });
-  if (req.user.role !== 'admin') throw forbidden();
+  if (!userHasStaffPermission(req.user, 'finance.manage')) throw forbidden();
   const tenant = req.user.tenantId ? get('SELECT * FROM tenants WHERE id = ?', req.user.tenantId) : null;
   if (!tenant) throw badRequest('Aucun établissement associé à ce compte.');
   preventDuplicateActivePurchase(tenant);
