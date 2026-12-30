@@ -122,25 +122,47 @@ export async function retrievePayment({ apiKey, paymentId, baseUrl = OPT_BASE_UR
 }
 
 function normalizePayment(raw) {
+  // Carte encaissée en francs : OPT Gateway met le prix d'origine demandé (montant,
+  // devise, taux) dans converted_from ; le paiement global est alors en CDF.
+  const cf = raw?.converted_from;
+  const convertedFrom = cf && typeof cf === 'object'
+    ? { amount: cf.amount ?? null, currency: cf.currency ?? null, rate: cf.rate ?? null }
+    : null;
   return {
     id: raw?.id ?? null,
     status: raw?.status ?? null,
     method: raw?.method ?? null,
+    operator: raw?.operator ?? null,
     amount: raw?.amount ?? null,
     currency: raw?.currency ?? null,
     reference: raw?.reference ?? null,
     wallet: raw?.wallet ?? null,
+    // Montants de règlement (doc « Montants d'un paiement renvoyé »).
+    amountCharged: raw?.amount_charged ?? null,
+    fees: raw?.fees ?? null,
+    feesPaidBy: raw?.fees_paid_by ?? null,
+    country: raw?.country ?? null,
+    convertedFrom,
     nextAction: raw?.next_action ? { type: raw.next_action.type ?? null, url: raw.next_action.url ?? null } : null,
   };
 }
 
-/** Vrai seulement si le paiement est réussi ET correspond exactement à la demande. */
+/**
+ * Vrai seulement si le paiement est réussi ET correspond exactement à la demande.
+ * Le champ `amount` est votre prix (la commission est ajoutée au client), donc on le
+ * compare au montant attendu — jamais à `amount_charged`. Si la carte a été encaissée
+ * en francs, OPT Gateway place le prix d'origine (devise et montant) dans
+ * `converted_from` : on compare alors à ce prix-là, et jamais au montant converti.
+ */
 export function paymentSucceeded(payment, expected) {
-  return Boolean(payment?.id)
-    && payment.status === 'succeeded'
-    && String(payment.reference ?? '') === String(expected.reference ?? '')
-    && String(payment.currency ?? '').toUpperCase() === String(expected.currency ?? '').toUpperCase()
-    && Math.abs(Number(payment.amount) - Number(expected.amount)) < 0.005;
+  if (!payment?.id || payment.status !== 'succeeded') return false;
+  if (String(payment.reference ?? '') !== String(expected.reference ?? '')) return false;
+  const cf = payment.convertedFrom;
+  const base = cf && cf.amount != null && cf.currency
+    ? { amount: cf.amount, currency: cf.currency }
+    : { amount: payment.amount, currency: payment.currency };
+  return String(base.currency ?? '').toUpperCase() === String(expected.currency ?? '').toUpperCase()
+    && Math.abs(Number(base.amount) - Number(expected.amount)) < 0.005;
 }
 
 /** Identifiant du paiement porté par un événement webhook (le reste est relu via l'API). */
