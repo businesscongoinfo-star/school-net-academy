@@ -4,6 +4,10 @@ import type { UiTranslation } from './ui-translations';
 const same = (value: string): UiTranslation => [value, value, value, value];
 
 export const PLATFORM_ADMIN_TRANSLATIONS: Record<string, UiTranslation> = {
+  // Vidéo publique — bouton « Regarder la vidéo » (lien externe).
+  "Lien « Regarder la vidéo » (YouTube, TikTok…)": ["“Watch the video” link (YouTube, TikTok…)", "Kiungo cha « Tazama video » (YouTube, TikTok…)", "رابط « مشاهدة الفيديو » (YouTube، TikTok…)", "Link « Ver o vídeo » (YouTube, TikTok…)"],
+  "Facultatif. Renseigné, un bouton « Regarder la vidéo » bien visible sur l’accueil redirige le visiteur vers cette vidéo (nouvel onglet). Laissez vide pour utiliser le lecteur intégré ci-dessus.": ["Optional. When set, a prominent “Watch the video” button on the home page redirects the visitor to this video (new tab). Leave empty to use the built-in player above.", "Si lazima. Ikijazwa, kitufe « Tazama video » kinachoonekana vizuri kwenye ukurasa wa nyumbani humwelekeza mgeni kwenye video hii (kichupo kipya). Acha wazi ili kutumia kicheza kilichojengwa hapo juu.", "اختياري. عند تعبئته، يوجّه زر « مشاهدة الفيديو » الظاهر في الصفحة الرئيسية الزائر إلى هذا الفيديو (علامة تبويب جديدة). اتركه فارغًا لاستخدام المشغّل المدمج أعلاه.", "Opcional. Quando preenchido, um botão « Ver o vídeo » bem visível na página inicial redireciona o visitante para este vídeo (novo separador). Deixe vazio para usar o leitor integrado acima."],
+  "https://youtube.com/watch?v=…": same("https://youtube.com/watch?v=…"),
   // Publication des offres sur le site public (super-administration).
   "Prix affiché": ["Price shown", "Bei imeonyeshwa", "عرض السعر", "Preço exibido"],
   "Prix masqué": ["Price hidden", "Bei imefichwa", "السعر مخفي", "Preço oculto"],

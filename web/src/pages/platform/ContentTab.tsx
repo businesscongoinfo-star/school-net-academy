@@ -235,9 +235,15 @@ export function ContentTab({ canWrite, canManageBrand, canManageContacts, canMan
           {section === 'social' && canManageBrand && <div className="stack gap-16">
             <div><h3>{<StaticText source={"Réseaux sociaux"} />}</h3><p className="small muted">{<StaticText source={"Ajoutez les adresses HTTPS de vos pages officielles. Seuls les liens renseignés apparaîtront en bas de la page publique. Laissez un champ vide pour le masquer."} />}</p></div>
             <div className="form-grid">{([
-              ['facebook', 'Facebook'], ['instagram', 'Instagram'], ['linkedin', 'LinkedIn'],
-              ['youtube', 'YouTube'], ['tiktok', 'TikTok'], ['x', 'X'],
-            ] as const).map(([key, label]) => <Field key={key} label={label} htmlFor={`social-${key}`}><Input id={`social-${key}`} type="url" maxLength={500} placeholder={__snaT("https://…")} value={draft.social[key]} onChange={(e) => setDraft({ ...draft, social: { ...draft.social, [key]: e.target.value } })} /></Field>)}</div>
+              ['facebook', 'Facebook', 'https://facebook.com/votre-page'],
+              ['instagram', 'Instagram', 'https://instagram.com/votre-compte'],
+              ['linkedin', 'LinkedIn', 'https://linkedin.com/company/…'],
+              ['youtube', 'YouTube', 'https://youtube.com/@votre-chaine'],
+              ['tiktok', 'TikTok', 'https://tiktok.com/@votre-compte'],
+              ['x', 'X', 'https://x.com/votre-compte'],
+              ['whatsapp', 'WhatsApp', 'https://wa.me/243XXXXXXXXX'],
+              ['telegram', 'Telegram', 'https://t.me/votre-canal'],
+            ] as const).map(([key, label, placeholder]) => <Field key={key} label={label} htmlFor={`social-${key}`}><Input id={`social-${key}`} type="url" maxLength={500} placeholder={__snaT(placeholder)} value={draft.social[key]} onChange={(e) => setDraft({ ...draft, social: { ...draft.social, [key]: e.target.value } })} /></Field>)}</div>
           </div>}
           {section === 'video' && <div className="stack gap-16">
             <div>
@@ -250,6 +256,10 @@ export function ContentTab({ canWrite, canManageBrand, canManageContacts, canMan
             <Field label={__snaT("Adresse directe de la vidéo")} hint={__snaT("HTTPS vers un fichier .mp4 ou .webm, ou le chemin local /videos/school-net-academy-presentation.mp4.")}>
               <Input type="text" maxLength={500} value={draft.video.url}
                 onChange={(event) => setDraft({ ...draft, video: { ...draft.video, url: event.target.value } })} />
+            </Field>
+            <Field label={__snaT("Lien « Regarder la vidéo » (YouTube, TikTok…)")} hint={__snaT("Facultatif. Renseigné, un bouton « Regarder la vidéo » bien visible sur l’accueil redirige le visiteur vers cette vidéo (nouvel onglet). Laissez vide pour utiliser le lecteur intégré ci-dessus.")}>
+              <Input type="url" maxLength={500} placeholder={__snaT("https://youtube.com/watch?v=…")} value={draft.video.watchUrl}
+                onChange={(event) => setDraft({ ...draft, video: { ...draft.video, watchUrl: event.target.value } })} />
             </Field>
             <div className="form-grid">
               <Field label={__snaT("Affiche (poster)")} hint={__snaT("URL HTTPS, affiche par défaut ou image importée ci-dessous.")}>

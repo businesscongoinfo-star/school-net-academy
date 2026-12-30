@@ -8402,3 +8402,21 @@ a.media-support-name:hover { text-decoration: underline; }
   background: var(--accent-soft);
   box-shadow: 0 0 0 3px rgba(21, 176, 137, 0.12);
 }
+
+/* ------------------------------------------------------------------
+   POLISH v5 — réseaux sociaux (icônes de marque) & bouton vidéo.
+   Les liens « Suivez-nous » prennent, au survol, la couleur de leur
+   marque pour être immédiatement reconnaissables ; le bouton
+   « Regarder la vidéo » de l'accueil adopte l'accent teal.
+   ------------------------------------------------------------------ */
+.lp-social-links a svg { flex: none; }
+.lp-social-facebook:hover { border-color: #1877f2; color: #1877f2; }
+.lp-social-instagram:hover { border-color: #e4405f; color: #e4405f; }
+.lp-social-linkedin:hover { border-color: #0a66c2; color: #0a66c2; }
+.lp-social-youtube:hover { border-color: #ff0000; color: #ff0000; }
+.lp-social-tiktok:hover { border-color: #111111; color: #111111; }
+.lp-social-x:hover { border-color: #111111; color: #111111; }
+.lp-social-whatsapp:hover { border-color: #128c7e; color: #128c7e; }
+.lp-social-telegram:hover { border-color: #26a5e4; color: #26a5e4; }
+.lp-watch-btn { border-color: var(--accent); color: var(--accent-deep); }
+.lp-watch-btn:hover { background: var(--accent-soft); border-color: var(--accent-deep); color: var(--accent-ink); }
