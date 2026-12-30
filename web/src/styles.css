@@ -8118,3 +8118,165 @@ a.media-support-name:hover { text-decoration: underline; }
 @media (max-width: 480px) {
   .scroll-jump { right: 14px; bottom: 78px; }
 }
+
+/* =======================================================================
+   REFONTE AUDACIEUSE — Page publique (identité « Campus nocturne »)
+   Dark hero premium, typographie Bricolage, accents or & sarcelle.
+   Portée : .lp uniquement (les espaces internes ne sont pas touchés ici).
+   ===================================================================== */
+.lp {
+  --lp-navy: #0a1f3c;
+  --lp-navy-2: #0e2a52;
+  --lp-gold: #f2a93b;
+  --lp-gold-deep: #d98a1e;
+  --lp-teal: #16b089;
+  --lp-teal-deep: #0e8e6d;
+  --lp-cream: #fbf7ee;
+  --lp-display: 'Bricolage Grotesque Variable', var(--font-display);
+  background: #ffffff;
+  color: #11243f;
+}
+.lp h1, .lp h2, .lp h3,
+.lp-section-head h2, .lp-split h2, .lp-partners-heading h2,
+.lp-cta h2, .lp-stat .v { font-family: var(--lp-display); }
+
+/* ---- Hero sombre ---- */
+.lp-hero {
+  padding: 98px 40px 88px;
+  background:
+    radial-gradient(1100px 620px at 16% -12%, #16386f 0%, transparent 56%),
+    radial-gradient(880px 520px at 98% 8%, rgba(22, 176, 137, 0.20), transparent 58%),
+    linear-gradient(162deg, #0a1f3c 0%, #0c2650 58%, #081a34 100%);
+}
+.lp-hero::before {
+  background: radial-gradient(760px 380px at 82% 94%, rgba(242, 169, 59, 0.18), transparent 60%);
+}
+.lp-hero .lp-eyebrow {
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid rgba(255, 255, 255, 0.15);
+  color: #dce7fb; font-weight: 600; box-shadow: none;
+  -webkit-backdrop-filter: blur(6px); backdrop-filter: blur(6px);
+}
+.lp-hero .lp-eyebrow .pill { background: var(--lp-gold); color: #26160a; }
+.lp-hero h1 {
+  color: #fbfdff; font-family: var(--lp-display);
+  font-size: clamp(44px, 5vw, 74px); font-weight: 640;
+  letter-spacing: -0.03em; line-height: 1.015; margin-top: 22px;
+}
+.lp-hero h1 em { color: var(--lp-gold); font-style: normal; text-decoration: none; }
+.lp-hero .lead {
+  color: #aec4e6; font-size: clamp(16px, 1.25vw, 19px);
+  line-height: 1.7; max-width: 560px; margin-top: 24px;
+}
+
+/* Boutons du hero */
+.lp .btn-primary {
+  background: var(--lp-teal); border-color: var(--lp-teal); color: #042018;
+  box-shadow: 0 16px 36px -14px rgba(22, 176, 137, 0.75); font-weight: 700;
+}
+.lp .btn-primary:hover { background: var(--lp-teal-deep); border-color: var(--lp-teal-deep); }
+.lp-hero .cta .btn { min-height: 54px; border-radius: 14px; padding-inline: 24px; font-weight: 700; }
+.lp-hero .cta .btn:not(.btn-primary) {
+  background: rgba(255, 255, 255, 0.06); border: 1.5px solid rgba(255, 255, 255, 0.3); color: #eaf1ff;
+}
+.lp-hero .cta .btn:not(.btn-primary):hover { background: rgba(255, 255, 255, 0.13); border-color: rgba(255,255,255,0.45); }
+
+/* Liens & notes du hero sur fond sombre */
+.lp-hero-tools a, .lp-video-inline-link, .lp-guide-link { color: #cfdef7; }
+.lp-hero-tools a:hover, .lp-video-inline-link:hover, .lp-guide-link:hover { color: #fff; }
+.lp-guide-link span { color: #90a7cb; }
+.lp-hero-link { color: #94abcd; }
+.lp-hero-link a { color: var(--lp-gold); font-weight: 700; text-decoration-color: rgba(242,169,59,.5); }
+.lp-hero-link a:hover { color: #ffc879; }
+.lp-hero-note { color: #a3bade; }
+.lp-hero-note svg { color: var(--lp-teal); }
+
+/* ---- Visuel communauté : profondeur 3D + halo ---- */
+.lp-community-visual { padding: 0; perspective: 1500px; }
+.lp-community-visual::before {
+  content: ''; display: block; position: absolute; inset: -7% -5% -9% 1%;
+  border-radius: 40px; z-index: 0; opacity: 0.6; filter: blur(46px);
+  background: conic-gradient(from 130deg, rgba(22,176,137,.55), rgba(242,169,59,.5), rgba(49,120,230,.5), rgba(22,176,137,.55));
+}
+.lp-community-visual .lp-community-image {
+  position: relative; z-index: 1; aspect-ratio: 1.1; border-radius: 22px;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  box-shadow: 0 54px 96px -42px rgba(3, 10, 25, 0.95);
+  transform: rotateY(-7deg) rotateX(3.2deg) rotate(0.4deg);
+  transition: transform 0.55s cubic-bezier(0.2, 0.7, 0.2, 1);
+}
+.lp-community-visual:hover .lp-community-image { transform: rotateY(-2.5deg) rotateX(1deg); }
+.lp-community-badge {
+  z-index: 2; left: 14px; bottom: 14px;
+  background: rgba(255, 255, 255, 0.96); -webkit-backdrop-filter: blur(8px); backdrop-filter: blur(8px);
+  border: 1px solid rgba(255, 255, 255, 0.6); border-radius: 15px;
+  box-shadow: 0 20px 44px -18px rgba(3, 12, 30, 0.7);
+}
+.lp-community-badge > span { background: linear-gradient(135deg, var(--lp-teal), #2f78e6); color: #fff; }
+.lp-community-badge strong { color: #0b2444; }
+
+/* ---- Bandeau statistiques ---- */
+.lp-stats { background: linear-gradient(180deg, #ffffff 0%, #f5f8fc 100%); padding: 40px 40px 42px; }
+.lp-stat .v {
+  color: var(--lp-navy); font-weight: 700; letter-spacing: -0.03em;
+  font-size: clamp(28px, 2.8vw, 40px);
+}
+.lp-stat .v::after { content: ''; display: block; width: 34px; height: 3px; border-radius: 999px; background: var(--lp-gold); margin-top: 8px; }
+.lp-stat .l { color: #566882; font-weight: 500; margin-top: 10px; }
+
+/* ---- Titres de sections ---- */
+.lp-section-head h2, .lp-split h2, .lp-partners-heading h2 {
+  color: var(--lp-navy); font-size: clamp(28px, 3vw, 44px); letter-spacing: -0.025em; line-height: 1.1;
+}
+.lp-eyebrow-sm {
+  color: var(--lp-teal-deep); text-transform: none; letter-spacing: 0.005em;
+  font-weight: 700; font-size: 13px;
+}
+
+/* ---- Cartes (fonctionnalités / modules) ---- */
+.lp-feature, .lp-module, .lp-price { border-color: #e6ecf6; border-radius: 18px; }
+.lp-feature .ic {
+  background: linear-gradient(135deg, rgba(22, 176, 137, 0.16), rgba(49, 120, 230, 0.15));
+  color: var(--lp-teal-deep); border-radius: 14px;
+}
+.lp-feature:nth-child(even) .ic { background: linear-gradient(135deg, rgba(242, 169, 59, 0.2), rgba(242, 169, 59, 0.08)); color: var(--lp-gold-deep); }
+.lp-feature:hover, .lp-module:hover { border-color: #bfe3d3; box-shadow: 0 18px 40px -22px rgba(11, 41, 115, 0.3); }
+
+/* ---- Bandeau d'appel final ---- */
+.lp-cta {
+  background:
+    radial-gradient(620px 320px at 92% -10%, rgba(242, 169, 59, 0.24), transparent 60%),
+    linear-gradient(120deg, #0a1f3c 0%, #0e2a52 68%, #081a34 100%);
+}
+.lp-cta .btn-primary { background: var(--lp-gold); border-color: var(--lp-gold); color: #26160a; box-shadow: 0 16px 36px -14px rgba(242, 169, 59, 0.6); }
+.lp-cta .btn-primary:hover { background: var(--lp-gold-deep); border-color: var(--lp-gold-deep); }
+.lp-cta p { color: #cfe0f4; }
+
+/* ---- Moment orchestré unique : entrée échelonnée du hero ---- */
+@keyframes lp-rise { from { opacity: 0; transform: translateY(22px); } to { opacity: 1; transform: none; } }
+@keyframes lp-rise-visual { from { opacity: 0; transform: translateY(26px) rotateY(-7deg) rotateX(3.2deg) scale(0.97); } to { opacity: 1; transform: rotateY(-7deg) rotateX(3.2deg) rotate(0.4deg); } }
+@media (prefers-reduced-motion: no-preference) {
+  .lp-hero-inner > div:first-child > * { animation: lp-rise 0.7s cubic-bezier(0.2, 0.75, 0.2, 1) both; }
+  .lp-hero-inner > div:first-child > .lp-eyebrow { animation-delay: 0.05s; }
+  .lp-hero-inner > div:first-child > h1 { animation-delay: 0.14s; }
+  .lp-hero-inner > div:first-child > .lead { animation-delay: 0.26s; }
+  .lp-hero-inner > div:first-child > .cta { animation-delay: 0.36s; }
+  .lp-hero-inner > div:first-child > .lp-hero-tools,
+  .lp-hero-inner > div:first-child > .lp-hero-link,
+  .lp-hero-inner > div:first-child > .lp-hero-note { animation-delay: 0.44s; }
+  .lp-community-visual { animation: none; }
+  .lp-community-visual .lp-community-image { animation: lp-rise-visual 0.9s 0.2s cubic-bezier(0.2, 0.75, 0.2, 1) both; }
+}
+
+/* ---- Responsive : aplatir la 3D et resserrer le hero ---- */
+@media (max-width: 1080px) {
+  .lp-community-visual { perspective: none; }
+  .lp-community-visual::before { inset: -4%; filter: blur(34px); opacity: 0.45; }
+  .lp-community-visual .lp-community-image { transform: none; aspect-ratio: 1.6; }
+  .lp-community-visual:hover .lp-community-image { transform: none; }
+}
+@media (max-width: 820px) {
+  .lp-hero { padding: 66px 22px 58px; }
+  .lp-hero h1 { font-size: clamp(34px, 8vw, 48px); }
+  .lp-stats { padding: 30px 22px 34px; }
+}

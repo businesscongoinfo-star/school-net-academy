@@ -4,6 +4,7 @@ import { QueryClientProvider } from '@tanstack/react-query';
 import { BrowserRouter } from 'react-router-dom';
 import '@fontsource-variable/inter';
 import '@fontsource-variable/sora';
+import '@fontsource-variable/bricolage-grotesque';
 import './styles.css';
 import { App } from './App';
 import { queryClient } from './lib/query';
