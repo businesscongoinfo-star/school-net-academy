@@ -7904,15 +7904,16 @@ a.media-support-name:hover { text-decoration: underline; }
 
 /* Invitation à installer l'application (non bloquante) */
 .install-invite {
-  position: fixed; left: 0; right: 0; margin: 0 auto; bottom: max(12px, env(safe-area-inset-bottom));
-  z-index: 80; width: min(560px, calc(100vw - 24px)); display: flex; align-items: center; gap: 12px;
+  position: fixed; right: max(16px, env(safe-area-inset-right)); left: auto; margin: 0;
+  bottom: max(16px, env(safe-area-inset-bottom));
+  z-index: 80; width: min(400px, calc(100vw - 24px)); display: flex; align-items: center; gap: 12px;
   padding: 12px 12px 12px 14px; background: var(--surface); color: var(--ink-900);
   border: 1px solid var(--line); border-radius: 16px; box-shadow: var(--shadow-lg);
   animation: popIn 0.16s ease-out;
 }
 .install-invite-icon {
   flex: none; width: 36px; height: 36px; border-radius: 10px; display: grid; place-items: center;
-  background: var(--primary-soft, #e6eefb); color: var(--primary, #1d4390);
+  background: var(--accent-soft, #e3f7f0); color: var(--accent-deep, #0e8e6d);
 }
 .install-invite-text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; font-size: 13px; line-height: 1.35; }
 .install-invite-text strong { font-size: 14px; }
@@ -7927,6 +7928,7 @@ a.media-support-name:hover { text-decoration: underline; }
 @media (max-width: 480px) {
   .install-invite {
     display: flex; align-items: center; gap: 8px; padding: 8px 8px 8px 10px;
+    left: 0; right: 0; margin: 0 auto; width: calc(100vw - 16px);
     bottom: max(8px, env(safe-area-inset-bottom)); border-radius: 14px;
   }
   .install-invite-icon { width: 30px; height: 30px; border-radius: 9px; }
