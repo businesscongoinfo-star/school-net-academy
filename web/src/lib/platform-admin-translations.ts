@@ -26,6 +26,9 @@ export const PLATFORM_ADMIN_TRANSLATIONS: Record<string, UiTranslation> = {
   "Cet établissement n’a encore envoyé aucun message.": ["This establishment has not sent any message yet.", "Taasisi hii bado haijatuma ujumbe wowote.", "لم ترسل هذه المؤسسة أي رسالة بعد.", "Este estabelecimento ainda não enviou nenhuma mensagem."],
   "Canal": ["Channel", "Njia", "القناة", "Canal"],
   "Objet / type": ["Subject / type", "Mada / aina", "الموضوع / النوع", "Assunto / tipo"],
+  "Plage": ["Range", "Kipindi", "النطاق", "Intervalo"],
+  "Évolution (12 derniers mois)": ["Trend (last 12 months)", "Mwenendo (miezi 12 iliyopita)", "التطور (آخر 12 شهرًا)", "Evolução (últimos 12 meses)"],
+  "Exporter (CSV)": ["Export (CSV)", "Hamisha (CSV)", "تصدير (CSV)", "Exportar (CSV)"],
   // Publication des offres sur le site public (super-administration).
   "Prix affiché": ["Price shown", "Bei imeonyeshwa", "عرض السعر", "Preço exibido"],
   "Prix masqué": ["Price hidden", "Bei imefichwa", "السعر مخفي", "Preço oculto"],

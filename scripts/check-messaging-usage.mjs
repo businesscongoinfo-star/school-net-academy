@@ -158,6 +158,49 @@ try {
   }
   ok('aucun contenu de message renvoyé');
 
+  // Plage de dates : aujourd'hui seulement → conso du jour, échecs exclus.
+  const today = nowIso.slice(0, 10);
+  const ranged = await request(`/api/platform/messaging-usage?from=${today}&to=${today}`, 'GET', undefined, owner);
+  assert.equal(ranged.status, 200, ranged.text);
+  assert(ranged.data.range && ranged.data.range.from === today && ranged.data.range.to === today, 'Plage non renvoyée.');
+  ok('plage de dates renvoyée');
+  const rEntry = ranged.data.establishments.find((e) => e.tenantId === tenant.id);
+  assert.equal(rEntry.sms.range, 3, `SMS sur la plage attendu 3, reçu ${rEntry.sms.range}.`);
+  assert.equal(rEntry.email.range, 1, `E-mails sur la plage attendu 1, reçu ${rEntry.email.range}.`);
+  ok('agrégation sur la plage de dates');
+
+  // Plage passée (hors aujourd'hui) → 0.
+  const past = await request('/api/platform/messaging-usage?from=2019-01-01&to=2019-12-31', 'GET', undefined, owner);
+  const pastEntry = past.data.establishments.find((e) => e.tenantId === tenant.id);
+  assert(!pastEntry || pastEntry.sms.range === 0, 'Une plage passée vide doit donner 0.');
+  ok('plage passée vide');
+
+  // Date mal formée : ignorée sans erreur (range null).
+  const badRange = await request('/api/platform/messaging-usage?from=pas-une-date&to=xx', 'GET', undefined, owner);
+  assert.equal(badRange.status, 200, badRange.text);
+  assert.equal(badRange.data.range, null, 'Une date invalide doit être ignorée.');
+  ok('date invalide ignorée');
+
+  // Série mensuelle (12 mois) pour l'établissement.
+  const currentMonth = nowIso.slice(0, 7);
+  const monthly = await request(`/api/platform/messaging-usage-monthly?tenantId=${tenant.id}`, 'GET', undefined, owner);
+  assert.equal(monthly.status, 200, monthly.text);
+  assert(Array.isArray(monthly.data.months) && monthly.data.months.length === 12, 'La série doit couvrir 12 mois.');
+  ok('série mensuelle sur 12 mois');
+  const last = monthly.data.months[11];
+  assert.equal(last.month, currentMonth, `Dernier mois attendu ${currentMonth}, reçu ${last.month}.`);
+  assert(last.sms >= 3, `Le mois courant doit refléter les SMS envoyés (reçu ${last.sms}).`);
+  ok('mois courant cohérent');
+
+  // Série mensuelle globale et contrôle d'accès.
+  const monthlyAll = await request('/api/platform/messaging-usage-monthly', 'GET', undefined, owner);
+  assert.equal(monthlyAll.status, 200, monthlyAll.text);
+  assert.equal(monthlyAll.data.months.length, 12, 'La série globale doit couvrir 12 mois.');
+  ok('série mensuelle globale');
+  const monthlyDenied = await request(`/api/platform/messaging-usage-monthly?tenantId=${tenant.id}`, 'GET', undefined, schoolAdmin);
+  assert.equal(monthlyDenied.status, 403, 'La série mensuelle doit rester réservée à la plateforme.');
+  ok('série mensuelle réservée à la plateforme');
+
   // L'historique d'un établissement inexistant est refusé proprement.
   const missing = await request('/api/platform/messaging-usage/tenant-inexistant', 'GET', undefined, owner);
   assert.equal(missing.status, 404, `Établissement inconnu : 404 attendu, reçu ${missing.status}.`);

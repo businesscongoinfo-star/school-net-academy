@@ -1,22 +1,24 @@
 import { useLanguage as useLanguageForStaticUI, translate as translateStaticUI } from '../../lib/language';
 import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { Gauge, MessageSquare, Mail, ChevronRight, X, Inbox } from 'lucide-react';
-import { get } from '../../lib/api';
-import { Badge, Button, Card, EmptyState, StatCard, TableSkeleton, Tabs } from '../../components/ui';
+import { Gauge, MessageSquare, Mail, ChevronRight, X, Inbox, Download } from 'lucide-react';
+import { get, qs } from '../../lib/api';
+import { Badge, Button, Card, EmptyState, Field, Input, StatCard, TableSkeleton, Tabs } from '../../components/ui';
 import type { Tone } from '../../components/tone';
 import { formatNumber, formatDateTime } from '../../lib/format';
+import { downloadCsv, datedFilename } from '../../lib/csv';
 
 /**
  * Consommation des messages par établissement (super-administration).
  *
  * Lecture seule : combien de SMS et d'e-mails chaque établissement a envoyés
- * aujourd'hui, ce mois, cette année et au total, afin de piloter et facturer
- * les services. Aucun contenu de message n'est exposé ; l'historique masque les
- * destinataires. Les périodes sont calculées en UTC côté serveur.
+ * aujourd'hui, ce mois, cette année, au total et sur une plage de dates choisie,
+ * afin de piloter et facturer les services. Export CSV, filtre par dates et
+ * courbe d'évolution sur 12 mois. Aucun contenu de message n'est exposé ;
+ * l'historique masque les destinataires. Les périodes sont calculées en UTC.
  */
 
-type Usage = { day: number; month: number; year: number; total: number; failed: number };
+type Usage = { day: number; month: number; year: number; total: number; failed: number; range: number };
 type Establishment = {
   tenantId: string | null;
   name: string | null;
@@ -28,6 +30,7 @@ type Establishment = {
 type UsageResponse = {
   generatedAt: string;
   period: { day: string; month: string; year: string };
+  range: { from: string; to: string } | null;
   establishments: Establishment[];
   totals: { sms: Usage; email: Usage };
 };
@@ -36,8 +39,10 @@ type LogItem = {
   label: string | null; status: string; createdAt: string; sentAt: string | null;
 };
 type LogResponse = { tenantId: string; name: string | null; items: LogItem[] };
+type MonthPoint = { month: string; sms: number; email: number };
+type MonthlyResponse = { tenantId: string | null; months: MonthPoint[] };
 
-type Period = 'day' | 'month' | 'year' | 'total';
+type Period = 'day' | 'month' | 'year' | 'total' | 'range';
 type Translate = (text: string, values?: Readonly<Record<string, string | number>>) => string;
 
 export function MessagingUsageTab() {
@@ -45,19 +50,61 @@ export function MessagingUsageTab() {
   const __snaT: Translate = (text, values) => translateStaticUI(__snaLanguage, text, values);
   const [period, setPeriod] = useState<Period>('month');
   const [selected, setSelected] = useState<Establishment | null>(null);
+  const [from, setFrom] = useState('');
+  const [to, setTo] = useState('');
+  const rangeActive = Boolean(from && to);
 
   const { data, isLoading } = useQuery({
-    queryKey: ['platform', 'messaging-usage'],
-    queryFn: () => get<UsageResponse>('/platform/messaging-usage'),
+    queryKey: ['platform', 'messaging-usage', from, to],
+    queryFn: () => get<UsageResponse>(`/platform/messaging-usage${qs({ from: rangeActive ? from : '', to: rangeActive ? to : '' })}`),
+  });
+  const { data: monthly } = useQuery({
+    queryKey: ['platform', 'messaging-usage-monthly'],
+    queryFn: () => get<MonthlyResponse>('/platform/messaging-usage-monthly'),
   });
 
   const periodLabel: Record<Period, string> = {
-    day: __snaT('Aujourd’hui'), month: __snaT('Ce mois'), year: __snaT('Cette année'), total: __snaT('Total'),
+    day: __snaT('Aujourd’hui'), month: __snaT('Ce mois'), year: __snaT('Cette année'),
+    total: __snaT('Total'), range: __snaT('Plage'),
   };
+  const effectivePeriod: Period = period === 'range' && !rangeActive ? 'month' : period;
 
   const rows = data?.establishments ?? [];
-  const sorted = [...rows].sort((a, b) => (b.sms[period] + b.email[period]) - (a.sms[period] + a.email[period]));
+  const sorted = [...rows].sort((a, b) => (b.sms[effectivePeriod] + b.email[effectivePeriod]) - (a.sms[effectivePeriod] + a.email[effectivePeriod]));
   const grandTotal = (channel: 'sms' | 'email', p: Period) => data?.totals[channel][p] ?? 0;
+
+  const periodOptions: { value: Period; label: string }[] = [
+    { value: 'day', label: periodLabel.day },
+    { value: 'month', label: periodLabel.month },
+    { value: 'year', label: periodLabel.year },
+    { value: 'total', label: periodLabel.total },
+    ...(rangeActive ? [{ value: 'range' as Period, label: periodLabel.range }] : []),
+  ];
+
+  const exportCsv = () => {
+    downloadCsv(
+      datedFilename('consommation-messages'),
+      sorted,
+      [
+        { header: __snaT('Établissement'), value: (r) => r.name || __snaT('Plateforme (sans établissement)') },
+        { header: __snaT('Statut'), value: (r) => r.status ?? '' },
+        { header: `${__snaT('SMS')} · ${__snaT('Aujourd’hui')}`, value: (r) => r.sms.day },
+        { header: `${__snaT('SMS')} · ${__snaT('Ce mois')}`, value: (r) => r.sms.month },
+        { header: `${__snaT('SMS')} · ${__snaT('Cette année')}`, value: (r) => r.sms.year },
+        { header: `${__snaT('SMS')} · ${__snaT('Total')}`, value: (r) => r.sms.total },
+        { header: `${__snaT('SMS')} · ${__snaT('Échecs')}`, value: (r) => r.sms.failed },
+        { header: `${__snaT('E-mails')} · ${__snaT('Aujourd’hui')}`, value: (r) => r.email.day },
+        { header: `${__snaT('E-mails')} · ${__snaT('Ce mois')}`, value: (r) => r.email.month },
+        { header: `${__snaT('E-mails')} · ${__snaT('Cette année')}`, value: (r) => r.email.year },
+        { header: `${__snaT('E-mails')} · ${__snaT('Total')}`, value: (r) => r.email.total },
+        { header: `${__snaT('E-mails')} · ${__snaT('Échecs')}`, value: (r) => r.email.failed },
+        ...(rangeActive ? [
+          { header: `${__snaT('SMS')} · ${__snaT('Plage')} (${from}→${to})`, value: (r: Establishment) => r.sms.range },
+          { header: `${__snaT('E-mails')} · ${__snaT('Plage')} (${from}→${to})`, value: (r: Establishment) => r.email.range },
+        ] : []),
+      ],
+    );
+  };
 
   return (
     <div className="stack gap-20">
@@ -75,20 +122,25 @@ export function MessagingUsageTab() {
         <StatCard label={`${__snaT('E-mails')} · ${__snaT('Cette année')}`} value={formatNumber(grandTotal('email', 'year'))} icon={Mail} tone="violet" loading={isLoading} foot={__snaT('{count} au total', { count: formatNumber(grandTotal('email', 'total')) })} />
       </div>
 
+      {monthly && (monthly.months.some((m) => m.sms + m.email > 0)) && (
+        <Card>
+          <h3 style={{ marginTop: 0 }}>{__snaT('Évolution (12 derniers mois)')}</h3>
+          <MonthlyChart data={monthly.months} __snaT={__snaT} />
+        </Card>
+      )}
+
       <Card>
         <div className="row gap-12" style={{ justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', marginBottom: 12 }}>
           <h3 style={{ margin: 0 }}>{__snaT('Par établissement')}</h3>
-          <Tabs<Period>
-            translateLabels={false}
-            value={period}
-            onChange={setPeriod}
-            options={[
-              { value: 'day', label: periodLabel.day },
-              { value: 'month', label: periodLabel.month },
-              { value: 'year', label: periodLabel.year },
-              { value: 'total', label: periodLabel.total },
-            ]}
-          />
+          <div className="row gap-12" style={{ alignItems: 'flex-end', flexWrap: 'wrap' }}>
+            <Field label={__snaT('Du')} className="field-inline"><Input type="date" value={from} max={to || undefined} onChange={(e) => setFrom(e.target.value)} /></Field>
+            <Field label={__snaT('Au')} className="field-inline"><Input type="date" value={to} min={from || undefined} onChange={(e) => setTo(e.target.value)} /></Field>
+            {rangeActive && <Button variant="ghost" icon={X} onClick={() => { setFrom(''); setTo(''); if (period === 'range') setPeriod('month'); }}>{__snaT('Effacer')}</Button>}
+            <Button variant="secondary" icon={Download} onClick={exportCsv} disabled={sorted.length === 0}>{__snaT('Exporter (CSV)')}</Button>
+          </div>
+        </div>
+        <div className="row" style={{ justifyContent: 'flex-end', marginBottom: 12 }}>
+          <Tabs<Period> translateLabels={false} value={effectivePeriod} onChange={setPeriod} options={periodOptions} />
         </div>
 
         {isLoading ? <TableSkeleton rows={6} /> : sorted.length === 0 ? (
@@ -99,8 +151,8 @@ export function MessagingUsageTab() {
               <thead>
                 <tr>
                   <th>{__snaT('Établissement')}</th>
-                  <th className="num">{`${__snaT('SMS')} · ${periodLabel[period]}`}</th>
-                  <th className="num">{`${__snaT('E-mails')} · ${periodLabel[period]}`}</th>
+                  <th className="num">{`${__snaT('SMS')} · ${periodLabel[effectivePeriod]}`}</th>
+                  <th className="num">{`${__snaT('E-mails')} · ${periodLabel[effectivePeriod]}`}</th>
                   <th className="num">{__snaT('Total messages')}</th>
                   <th className="num">{__snaT('Échecs')}</th>
                   <th aria-hidden="true" />
@@ -116,9 +168,9 @@ export function MessagingUsageTab() {
                         {row.name || __snaT('Plateforme (sans établissement)')}
                         {row.status && row.status !== 'plateforme' && <>{' '}<Badge tone="neutral">{row.status}</Badge></>}
                       </td>
-                      <td className="num">{formatNumber(row.sms[period])}</td>
-                      <td className="num">{formatNumber(row.email[period])}</td>
-                      <td className="num"><strong>{formatNumber(row.sms[period] + row.email[period])}</strong></td>
+                      <td className="num">{formatNumber(row.sms[effectivePeriod])}</td>
+                      <td className="num">{formatNumber(row.email[effectivePeriod])}</td>
+                      <td className="num"><strong>{formatNumber(row.sms[effectivePeriod] + row.email[effectivePeriod])}</strong></td>
                       <td className="num">{failed > 0 ? <span style={{ color: 'var(--danger)' }}>{formatNumber(failed)}</span> : '—'}</td>
                       <td className="num"><ChevronRight size={16} aria-hidden="true" /></td>
                     </tr>
@@ -136,6 +188,53 @@ export function MessagingUsageTab() {
   );
 }
 
+/** Graphique à barres groupées (SMS + e-mails) sur 12 mois, en SVG accessible. */
+function MonthlyChart({ data, __snaT }: { data: MonthPoint[]; __snaT: Translate }) {
+  const W = 760, H = 200, padL = 36, padB = 26, padT = 10, padR = 8;
+  const max = Math.max(1, ...data.map((m) => Math.max(m.sms, m.email)));
+  const plotW = W - padL - padR;
+  const plotH = H - padT - padB;
+  const groupW = plotW / data.length;
+  const barW = Math.max(3, Math.min(14, (groupW - 6) / 2));
+  const yFor = (v: number) => padT + plotH - (v / max) * plotH;
+  const monthShort = (m: string) => {
+    const [, mm] = m.split('-');
+    return ['jan', 'fév', 'mar', 'avr', 'mai', 'jui', 'jui', 'aoû', 'sep', 'oct', 'nov', 'déc'][Number(mm) - 1] ?? mm;
+  };
+  const ticks = [0, Math.round(max / 2), max];
+
+  return (
+    <div>
+      <div className="row gap-16 small muted" style={{ marginBottom: 6 }}>
+        <span className="row gap-6" style={{ alignItems: 'center' }}><span style={{ width: 10, height: 10, borderRadius: 2, background: 'var(--accent)' }} /> {__snaT('SMS')}</span>
+        <span className="row gap-6" style={{ alignItems: 'center' }}><span style={{ width: 10, height: 10, borderRadius: 2, background: 'var(--violet)' }} /> {__snaT('E-mails')}</span>
+      </div>
+      <svg viewBox={`0 0 ${W} ${H}`} width="100%" role="img" aria-label={__snaT('Évolution (12 derniers mois)')} style={{ maxWidth: '100%' }}>
+        {ticks.map((t) => (
+          <g key={t}>
+            <line x1={padL} x2={W - padR} y1={yFor(t)} y2={yFor(t)} stroke="var(--border)" strokeWidth="1" />
+            <text x={padL - 6} y={yFor(t) + 3} textAnchor="end" fontSize="9" fill="var(--ink-400)">{t}</text>
+          </g>
+        ))}
+        {data.map((m, i) => {
+          const gx = padL + i * groupW + (groupW - barW * 2 - 2) / 2;
+          return (
+            <g key={m.month}>
+              <rect x={gx} y={yFor(m.sms)} width={barW} height={Math.max(0, padT + plotH - yFor(m.sms))} fill="var(--accent)" rx="1">
+                <title>{`${m.month} · ${__snaT('SMS')}: ${m.sms}`}</title>
+              </rect>
+              <rect x={gx + barW + 2} y={yFor(m.email)} width={barW} height={Math.max(0, padT + plotH - yFor(m.email))} fill="var(--violet)" rx="1">
+                <title>{`${m.month} · ${__snaT('E-mails')}: ${m.email}`}</title>
+              </rect>
+              <text x={padL + i * groupW + groupW / 2} y={H - 8} textAnchor="middle" fontSize="9" fill="var(--ink-400)">{monthShort(m.month)}</text>
+            </g>
+          );
+        })}
+      </svg>
+    </div>
+  );
+}
+
 function HistoryPanel({ establishment, onClose, __snaT }: {
   establishment: Establishment;
   onClose: () => void;
@@ -145,6 +244,10 @@ function HistoryPanel({ establishment, onClose, __snaT }: {
   const { data, isLoading } = useQuery({
     queryKey: ['platform', 'messaging-usage', id],
     queryFn: () => get<LogResponse>(`/platform/messaging-usage/${encodeURIComponent(id)}`),
+  });
+  const { data: monthly } = useQuery({
+    queryKey: ['platform', 'messaging-usage-monthly', id],
+    queryFn: () => get<MonthlyResponse>(`/platform/messaging-usage-monthly${qs({ tenantId: id })}`),
   });
 
   const statusTone = (status: string): Tone => {
@@ -170,6 +273,9 @@ function HistoryPanel({ establishment, onClose, __snaT }: {
         </div>
         <Button variant="ghost" icon={X} onClick={onClose}>{__snaT('Fermer')}</Button>
       </div>
+      {monthly && monthly.months.some((m) => m.sms + m.email > 0) && (
+        <div style={{ marginBottom: 16 }}><MonthlyChart data={monthly.months} __snaT={__snaT} /></div>
+      )}
       {isLoading ? <TableSkeleton rows={5} /> : !data || data.items.length === 0 ? (
         <EmptyState icon={Inbox} title={__snaT('Aucun message')} description={__snaT('Cet établissement n’a encore envoyé aucun message.')} />
       ) : (
