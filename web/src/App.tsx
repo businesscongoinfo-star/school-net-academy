@@ -396,7 +396,7 @@ export function App() {
         <Route path="presences-equipe" element={page(<RoleGate roles={['admin', 'teacher', 'staff']}><TeamAttendance /></RoleGate>)} />
         <Route path="cartes" element={page(<RoleGate roles={['admin', 'teacher', 'staff']} module="cards" service="presences"><Cards /></RoleGate>)} />
         <Route path="parametres" element={page(<Settings />)} />
-        <Route path="abonnement" element={page(<Billing />)} />
+        <Route path="abonnement" element={page(<RoleGate roles={['admin', 'staff']} permission="finance.manage"><Billing /></RoleGate>)} />
         <Route path="assistance" element={page(<RoleGate roles={['admin', 'parent', 'teacher', 'staff']}><Support /></RoleGate>)} />
       </Route>
 
