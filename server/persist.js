@@ -76,8 +76,8 @@ export async function restore() {
     // refusait toutes les connexions (« identifiants incorrects »). On télécharge
     // donc UN SEUL flux à la fois, avec un délai large et paramétrable
     // (SUPABASE_RESTORE_TIMEOUT_MS), et on réessaie en cas d'échec réseau.
-    const perAttempt = Math.min(120_000, Math.max(20_000, Number(process.env.SUPABASE_RESTORE_TIMEOUT_MS || 60_000)));
-    const maxRounds = Math.min(4, Math.max(1, Number(process.env.SUPABASE_RESTORE_RETRIES || 2)));
+    const perAttempt = Math.min(300_000, Math.max(20_000, Number(process.env.SUPABASE_RESTORE_TIMEOUT_MS || 180_000)));
+    const maxRounds = Math.min(4, Math.max(1, Number(process.env.SUPABASE_RESTORE_RETRIES || 1)));
     const attempts = [];
     // Préchauffage léger de la connexion (DNS, réveil) sans télécharger le payload.
     void remoteVersion(8_000).catch(() => null);
