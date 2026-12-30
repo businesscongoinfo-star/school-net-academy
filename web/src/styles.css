@@ -8428,3 +8428,7 @@ a.media-support-name:hover { text-decoration: underline; }
 .usage-row { cursor: pointer; }
 .usage-row:hover td { background: var(--accent-soft); }
 .usage-row:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+
+/* Filtre par dates de la consommation : champs compacts alignés. */
+.field-inline { margin: 0; }
+.field-inline .input { min-width: 150px; }

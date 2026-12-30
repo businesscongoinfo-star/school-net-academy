@@ -4248,33 +4248,41 @@ router.get('/sms', requirePlatform('manager', 'support', 'finance', 'technique',
 // message n'est exposé ici.
 const USAGE_ROLES = ['manager', 'support', 'finance', 'technique', 'owner'];
 
-/** Agrège une table outbox par tenant pour les quatre périodes. */
-function usageByTenant(table, dayKey, monthKey, yearKey) {
+/**
+ * Agrège une table outbox par tenant pour les quatre périodes, plus une plage
+ * de dates optionnelle (from/to au format YYYY-MM-DD, bornes incluses, UTC).
+ */
+function usageByTenant(table, dayKey, monthKey, yearKey, range) {
+  const hasRange = Boolean(range && range.from && range.to);
   const rows = all(
     `SELECT tenant_id AS tenantId,
         SUM(CASE WHEN status != 'echec' THEN 1 ELSE 0 END) AS total,
         SUM(CASE WHEN status = 'echec' THEN 1 ELSE 0 END) AS failed,
         SUM(CASE WHEN status != 'echec' AND substr(created_at, 1, 10) = ? THEN 1 ELSE 0 END) AS day,
         SUM(CASE WHEN status != 'echec' AND substr(created_at, 1, 7) = ? THEN 1 ELSE 0 END) AS month,
-        SUM(CASE WHEN status != 'echec' AND substr(created_at, 1, 4) = ? THEN 1 ELSE 0 END) AS year
+        SUM(CASE WHEN status != 'echec' AND substr(created_at, 1, 4) = ? THEN 1 ELSE 0 END) AS year,
+        SUM(CASE WHEN ? = 1 AND status != 'echec' AND substr(created_at, 1, 10) BETWEEN ? AND ? THEN 1 ELSE 0 END) AS range
       FROM ${table} GROUP BY tenant_id`,
-    dayKey, monthKey, yearKey,
+    dayKey, monthKey, yearKey, hasRange ? 1 : 0, hasRange ? range.from : '', hasRange ? range.to : '',
   );
   const map = new Map();
   for (const row of rows) {
     map.set(row.tenantId ?? null, {
       day: Number(row.day) || 0, month: Number(row.month) || 0,
-      year: Number(row.year) || 0, total: Number(row.total) || 0, failed: Number(row.failed) || 0,
+      year: Number(row.year) || 0, total: Number(row.total) || 0,
+      failed: Number(row.failed) || 0, range: Number(row.range) || 0,
     });
   }
   return map;
 }
 
-const EMPTY_USAGE = { day: 0, month: 0, year: 0, total: 0, failed: 0 };
+const EMPTY_USAGE = { day: 0, month: 0, year: 0, total: 0, failed: 0, range: 0 };
 const sumUsage = (a, b) => ({
   day: a.day + b.day, month: a.month + b.month, year: a.year + b.year,
-  total: a.total + b.total, failed: a.failed + b.failed,
+  total: a.total + b.total, failed: a.failed + b.failed, range: a.range + b.range,
 });
+
+const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 
 router.get('/messaging-usage', requirePlatform(...USAGE_ROLES), asyncHandler(async (req, res) => {
   const iso = now();
@@ -4282,8 +4290,16 @@ router.get('/messaging-usage', requirePlatform(...USAGE_ROLES), asyncHandler(asy
   const monthKey = iso.slice(0, 7);
   const yearKey = iso.slice(0, 4);
 
-  const smsMap = usageByTenant('sms_outbox', dayKey, monthKey, yearKey);
-  const emailMap = usageByTenant('email_outbox', dayKey, monthKey, yearKey);
+  // Plage de dates optionnelle (bornes incluses). Les dates mal formées sont ignorées.
+  let range = null;
+  const fromRaw = typeof req.query.from === 'string' ? req.query.from : '';
+  const toRaw = typeof req.query.to === 'string' ? req.query.to : '';
+  if (DATE_RE.test(fromRaw) && DATE_RE.test(toRaw)) {
+    range = fromRaw <= toRaw ? { from: fromRaw, to: toRaw } : { from: toRaw, to: fromRaw };
+  }
+
+  const smsMap = usageByTenant('sms_outbox', dayKey, monthKey, yearKey, range);
+  const emailMap = usageByTenant('email_outbox', dayKey, monthKey, yearKey, range);
 
   const tenants = all('SELECT id, name, status FROM tenants');
   const byId = new Map(tenants.map((t) => [t.id, t]));
@@ -4328,8 +4344,56 @@ router.get('/messaging-usage', requirePlatform(...USAGE_ROLES), asyncHandler(asy
   res.json({
     generatedAt: iso,
     period: { day: dayKey, month: monthKey, year: yearKey },
+    range,
     establishments: rows,
     totals: { sms: totalsSms, email: totalsEmail },
+  });
+}));
+
+/**
+ * Série mensuelle des 12 derniers mois (messages non échoués), pour la courbe
+ * d'évolution. `tenantId` optionnel restreint à un établissement ('plateforme'
+ * pour les messages sans établissement) ; sinon agrège toute la plateforme.
+ */
+router.get('/messaging-usage-monthly', requirePlatform(...USAGE_ROLES), asyncHandler(async (req, res) => {
+  const rawTenant = typeof req.query.tenantId === 'string' ? req.query.tenantId : '';
+  let tenantFilter = '';
+  const filterArgs = [];
+  if (rawTenant === 'plateforme') {
+    tenantFilter = 'AND tenant_id IS NULL';
+  } else if (rawTenant) {
+    const tenant = get('SELECT id FROM tenants WHERE id = ?', rawTenant);
+    if (!tenant) throw notFound('Établissement introuvable.');
+    tenantFilter = 'AND tenant_id = ?';
+    filterArgs.push(rawTenant);
+  }
+
+  // Les 12 mois glissants, du plus ancien au plus récent (clé YYYY-MM).
+  const months = [];
+  const base = new Date(now());
+  for (let i = 11; i >= 0; i -= 1) {
+    const d = new Date(Date.UTC(base.getUTCFullYear(), base.getUTCMonth() - i, 1));
+    months.push(`${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, '0')}`);
+  }
+  const firstMonth = months[0];
+
+  const seriesFor = (table) => {
+    const rows = all(
+      `SELECT substr(created_at, 1, 7) AS m, COUNT(*) AS c
+         FROM ${table}
+        WHERE status != 'echec' AND substr(created_at, 1, 7) >= ? ${tenantFilter}
+        GROUP BY m`,
+      firstMonth, ...filterArgs,
+    );
+    const map = new Map(rows.map((r) => [r.m, Number(r.c) || 0]));
+    return map;
+  };
+  const smsSeries = seriesFor('sms_outbox');
+  const emailSeries = seriesFor('email_outbox');
+
+  res.json({
+    tenantId: rawTenant || null,
+    months: months.map((m) => ({ month: m, sms: smsSeries.get(m) ?? 0, email: emailSeries.get(m) ?? 0 })),
   });
 }));
 
