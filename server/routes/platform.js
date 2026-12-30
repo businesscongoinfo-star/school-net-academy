@@ -4237,6 +4237,154 @@ router.get('/sms', requirePlatform('manager', 'support', 'finance', 'technique',
   });
 }));
 
+// --------------------------------------------------------------------------
+// Consommation des messages par établissement (SMS + e-mails).
+//
+// Permet à la super-administration de suivre, par établissement, le nombre de
+// messages envoyés aujourd'hui / ce mois / cette année / au total, afin de
+// piloter et facturer les services. Les bornes de période sont calculées en
+// UTC (préfixe ISO de created_at). La consommation compte tout message qui
+// n'est pas en échec ; les échecs sont comptés séparément. Aucun contenu de
+// message n'est exposé ici.
+const USAGE_ROLES = ['manager', 'support', 'finance', 'technique', 'owner'];
+
+/** Agrège une table outbox par tenant pour les quatre périodes. */
+function usageByTenant(table, dayKey, monthKey, yearKey) {
+  const rows = all(
+    `SELECT tenant_id AS tenantId,
+        SUM(CASE WHEN status != 'echec' THEN 1 ELSE 0 END) AS total,
+        SUM(CASE WHEN status = 'echec' THEN 1 ELSE 0 END) AS failed,
+        SUM(CASE WHEN status != 'echec' AND substr(created_at, 1, 10) = ? THEN 1 ELSE 0 END) AS day,
+        SUM(CASE WHEN status != 'echec' AND substr(created_at, 1, 7) = ? THEN 1 ELSE 0 END) AS month,
+        SUM(CASE WHEN status != 'echec' AND substr(created_at, 1, 4) = ? THEN 1 ELSE 0 END) AS year
+      FROM ${table} GROUP BY tenant_id`,
+    dayKey, monthKey, yearKey,
+  );
+  const map = new Map();
+  for (const row of rows) {
+    map.set(row.tenantId ?? null, {
+      day: Number(row.day) || 0, month: Number(row.month) || 0,
+      year: Number(row.year) || 0, total: Number(row.total) || 0, failed: Number(row.failed) || 0,
+    });
+  }
+  return map;
+}
+
+const EMPTY_USAGE = { day: 0, month: 0, year: 0, total: 0, failed: 0 };
+const sumUsage = (a, b) => ({
+  day: a.day + b.day, month: a.month + b.month, year: a.year + b.year,
+  total: a.total + b.total, failed: a.failed + b.failed,
+});
+
+router.get('/messaging-usage', requirePlatform(...USAGE_ROLES), asyncHandler(async (req, res) => {
+  const iso = now();
+  const dayKey = iso.slice(0, 10);
+  const monthKey = iso.slice(0, 7);
+  const yearKey = iso.slice(0, 4);
+
+  const smsMap = usageByTenant('sms_outbox', dayKey, monthKey, yearKey);
+  const emailMap = usageByTenant('email_outbox', dayKey, monthKey, yearKey);
+
+  const tenants = all('SELECT id, name, status FROM tenants');
+  const byId = new Map(tenants.map((t) => [t.id, t]));
+
+  // Clés présentes dans les files mais sans établissement connu (messages de la
+  // plateforme, ou établissement supprimé) : regroupées à part.
+  const ids = new Set([...byId.keys()]);
+  for (const key of [...smsMap.keys(), ...emailMap.keys()]) if (key) ids.add(key);
+
+  const rows = [];
+  let totalsSms = { ...EMPTY_USAGE };
+  let totalsEmail = { ...EMPTY_USAGE };
+  for (const id of ids) {
+    const sms = smsMap.get(id) ?? EMPTY_USAGE;
+    const email = emailMap.get(id) ?? EMPTY_USAGE;
+    if (sms.total + sms.failed + email.total + email.failed === 0) continue; // aucun message : ignoré
+    const tenant = byId.get(id);
+    rows.push({
+      tenantId: id,
+      name: tenant ? tenant.name : null,
+      status: tenant ? tenant.status : null,
+      sms, email,
+      totalSent: sms.total + email.total,
+    });
+    totalsSms = sumUsage(totalsSms, sms);
+    totalsEmail = sumUsage(totalsEmail, email);
+  }
+
+  // Messages sans établissement (tenant_id NULL) : plateforme.
+  const platformSms = smsMap.get(null);
+  const platformEmail = emailMap.get(null);
+  if (platformSms || platformEmail) {
+    const sms = platformSms ?? EMPTY_USAGE;
+    const email = platformEmail ?? EMPTY_USAGE;
+    rows.push({ tenantId: null, name: null, status: 'plateforme', sms, email, totalSent: sms.total + email.total });
+    totalsSms = sumUsage(totalsSms, sms);
+    totalsEmail = sumUsage(totalsEmail, email);
+  }
+
+  rows.sort((a, b) => b.totalSent - a.totalSent);
+
+  res.json({
+    generatedAt: iso,
+    period: { day: dayKey, month: monthKey, year: yearKey },
+    establishments: rows,
+    totals: { sms: totalsSms, email: totalsEmail },
+  });
+}));
+
+/** Masque un destinataire (téléphone ou e-mail) pour l'historique. */
+function maskRecipient(value, channel) {
+  const raw = String(value || '').trim();
+  if (!raw) return '—';
+  if (channel === 'email') {
+    const at = raw.indexOf('@');
+    if (at <= 0) return '•••';
+    const local = raw.slice(0, at);
+    const domain = raw.slice(at);
+    const head = local.slice(0, 1);
+    return `${head}${'•'.repeat(Math.max(2, local.length - 1))}${domain}`;
+  }
+  const digits = raw.replace(/[^\d+]/g, '');
+  if (digits.length <= 4) return `•••${digits.slice(-2)}`;
+  return `${digits.slice(0, 3)}•••${digits.slice(-2)}`;
+}
+
+/** Historique récent des messages d'un établissement (sans contenu). */
+router.get('/messaging-usage/:tenantId', requirePlatform(...USAGE_ROLES), asyncHandler(async (req, res) => {
+  const raw = req.params.tenantId;
+  const tenantId = raw === 'plateforme' ? null : raw;
+  const tenant = tenantId ? get('SELECT id, name, status FROM tenants WHERE id = ?', tenantId) : null;
+  if (tenantId && !tenant) throw notFound('Établissement introuvable.');
+
+  const where = tenantId ? 'tenant_id = ?' : 'tenant_id IS NULL';
+  const args = tenantId ? [tenantId] : [];
+  const sms = all(
+    `SELECT id, to_number AS recipient, status, created_at AS createdAt, sent_at AS sentAt, notification_kind AS kind
+       FROM sms_outbox WHERE ${where} ORDER BY created_at DESC LIMIT 60`, ...args,
+  ).map((r) => ({
+    id: r.id, channel: 'sms', recipient: maskRecipient(r.recipient, 'sms'),
+    label: r.kind || null, status: r.status, createdAt: r.createdAt, sentAt: r.sentAt,
+  }));
+  const email = all(
+    `SELECT id, to_email AS recipient, subject, kind, status, created_at AS createdAt, sent_at AS sentAt
+       FROM email_outbox WHERE ${where} ORDER BY created_at DESC LIMIT 60`, ...args,
+  ).map((r) => ({
+    id: r.id, channel: 'email', recipient: maskRecipient(r.recipient, 'email'),
+    label: r.subject || r.kind || null, status: r.status, createdAt: r.createdAt, sentAt: r.sentAt,
+  }));
+
+  const items = [...sms, ...email]
+    .sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt)))
+    .slice(0, 80);
+
+  res.json({
+    tenantId: tenantId ?? 'plateforme',
+    name: tenant ? tenant.name : null,
+    items,
+  });
+}));
+
 /** Relance un SMS en échec (ou simulé) avec le même contenu. */
 router.post('/sms/:id/retry', requirePlatform('owner', 'manager', 'support', 'technique'), asyncHandler(async (req, res) => {
   if (!outboundMessagingEnabled()) {

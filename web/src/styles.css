@@ -8420,3 +8420,11 @@ a.media-support-name:hover { text-decoration: underline; }
 .lp-social-telegram:hover { border-color: #26a5e4; color: #26a5e4; }
 .lp-watch-btn { border-color: var(--accent); color: var(--accent-deep); }
 .lp-watch-btn:hover { background: var(--accent-soft); border-color: var(--accent-deep); color: var(--accent-ink); }
+
+/* ------------------------------------------------------------------
+   Consommation des messages (super-administration) : lignes du
+   tableau cliquables pour ouvrir l'historique d'un établissement.
+   ------------------------------------------------------------------ */
+.usage-row { cursor: pointer; }
+.usage-row:hover td { background: var(--accent-soft); }
+.usage-row:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }

@@ -32,6 +32,7 @@ import { ReportProfilesTab } from './platform/ReportProfilesTab';
 import { NationalExamsPanel } from './platform/NationalExamsPanel';
 import { ContentTab } from './platform/ContentTab';
 import { PaymentsTab } from './platform/PaymentsTab';
+import { MessagingUsageTab } from './platform/MessagingUsageTab';
 import { FinancialArchives } from './platform/FinancialArchives';
 import { PlansPanel } from './platform/PlansPanel';
 import { AccessRequestsPanel } from './platform/AccessRequests';
@@ -54,7 +55,7 @@ import RELAY_SCRIPT from '../../../apps-script/SchoolNetMailRelay.gs?raw';
 type ReviewPreview = { id: string; authorName: string; schoolName: string | null; message: string; submittedAt: string; flags: string[] };
 
 type TabId = 'overview' | 'tenants' | 'modules' | 'health' | 'views' | 'preview' | 'support' | 'audit'
-  | 'staff' | 'subscriptions' | 'newsletter' | 'sms' | 'integrations' | 'content' | 'payments' | 'ministries' | 'bulletins' | 'examens';
+  | 'staff' | 'subscriptions' | 'newsletter' | 'sms' | 'integrations' | 'content' | 'payments' | 'ministries' | 'bulletins' | 'examens' | 'usage';
 
 const TABS: { id: TabId; label: string; icon: typeof Building2 }[] = [
   { id: 'overview', label: "Vue d'ensemble", icon: TrendingUp },
@@ -72,19 +73,20 @@ const TABS: { id: TabId; label: string; icon: typeof Building2 }[] = [
   { id: 'subscriptions', label: 'Abonnements', icon: Wallet },
   { id: 'newsletter', label: 'Newsletter', icon: Megaphone },
   { id: 'sms', label: 'SMS & WhatsApp', icon: MessageSquare },
+  { id: 'usage', label: 'Consommation messages', icon: Gauge },
   { id: 'integrations', label: 'Intégrations', icon: Wifi },
   { id: 'content', label: 'Site public', icon: Globe2 },
   { id: 'payments', label: 'Paiements & pays', icon: Wallet },
 ];
 
 const ROLE_CAPS: Record<PlatformRole, TabId[]> = {
-  owner: ['overview', 'tenants', 'modules', 'health', 'views', 'preview', 'support', 'audit', 'staff', 'ministries', 'bulletins', 'examens', 'subscriptions', 'newsletter', 'sms', 'integrations', 'content', 'payments'],
-  manager: ['overview', 'tenants', 'modules', 'health', 'support', 'audit', 'staff', 'ministries', 'bulletins', 'examens', 'subscriptions', 'newsletter', 'sms', 'integrations', 'content', 'payments'],
-  support: ['overview', 'tenants', 'health', 'support', 'staff', 'ministries', 'bulletins', 'sms'],
-  finance: ['overview', 'tenants', 'support', 'subscriptions', 'sms', 'payments'],
+  owner: ['overview', 'tenants', 'modules', 'health', 'views', 'preview', 'support', 'audit', 'staff', 'ministries', 'bulletins', 'examens', 'subscriptions', 'newsletter', 'sms', 'usage', 'integrations', 'content', 'payments'],
+  manager: ['overview', 'tenants', 'modules', 'health', 'support', 'audit', 'staff', 'ministries', 'bulletins', 'examens', 'subscriptions', 'newsletter', 'sms', 'usage', 'integrations', 'content', 'payments'],
+  support: ['overview', 'tenants', 'health', 'support', 'staff', 'ministries', 'bulletins', 'sms', 'usage'],
+  finance: ['overview', 'tenants', 'support', 'subscriptions', 'sms', 'usage', 'payments'],
   marketing: ['overview', 'newsletter', 'content'],
   closer: ['overview', 'tenants'],
-  technique: ['overview', 'tenants', 'modules', 'health', 'support', 'audit', 'sms', 'integrations'],
+  technique: ['overview', 'tenants', 'modules', 'health', 'support', 'audit', 'sms', 'usage', 'integrations'],
   conformite: ['overview', 'tenants', 'audit', 'examens'],
   relation_client: ['overview', 'tenants', 'support'],
   centre_correction: ['overview', 'examens'],
@@ -239,6 +241,10 @@ const TAB_META: Record<TabId, {
   sms: {
     label: 'SMS & WhatsApp', title: 'SMS & WhatsApp', group: 'relation', icon: MessageSquare,
     subtitle: 'Canaux Twilio et autres passerelles, configuration globale et journal des envois.',
+  },
+  usage: {
+    label: 'Consommation messages', title: 'Consommation des messages', group: 'relation', icon: Gauge,
+    subtitle: 'SMS et e-mails envoyés par chaque établissement, par jour, par mois et par année.',
   },
   health: {
     label: 'Santé technique', title: 'Santé technique', group: 'systeme', icon: Activity,
@@ -659,6 +665,7 @@ export function Platform() {
             canToggleMessaging={role === 'owner'}
           />
         )}
+        {activeTab === 'usage' && <MessagingUsageTab />}
         {activeTab === 'integrations' && <IntegrationsTab />}
         {activeTab === 'payments' && (
           <PaymentsTab canConfigure={['owner', 'manager'].includes(role)} canWrite={['owner', 'manager', 'finance'].includes(role)} />
@@ -717,6 +724,7 @@ function OverviewTab({
     { id: 'staff', label: 'Équipe plateforme', icon: Users },
     { id: 'newsletter', label: 'Newsletter', icon: Megaphone },
     { id: 'sms', label: 'SMS & WhatsApp', icon: MessageSquare },
+    { id: 'usage', label: 'Consommation messages', icon: Gauge },
     { id: 'integrations', label: 'Intégrations', icon: Wifi },
     { id: 'content', label: 'Site public', icon: Globe2 },
   ];
