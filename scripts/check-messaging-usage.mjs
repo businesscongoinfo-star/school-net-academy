@@ -1,0 +1,171 @@
+#!/usr/bin/env node
+// Contrôle de la consommation des messages par établissement (super-admin).
+// Vérifie l'agrégation jour/mois/année/total, la séparation des échecs, le
+// contrôle d'accès, le masquage des destinataires et l'absence de fuite de
+// contenu dans l'historique.
+import { createServer } from 'node:http';
+import { spawn } from 'node:child_process';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import assert from 'node:assert/strict';
+import { DatabaseSync } from 'node:sqlite';
+
+const reservation = createServer();
+await new Promise((resolve) => reservation.listen(0, '127.0.0.1', resolve));
+const port = reservation.address().port;
+await new Promise((resolve) => reservation.close(resolve));
+const dir = await mkdtemp(join(tmpdir(), 'sna-messaging-usage-'));
+const databaseFile = join(dir, 'test.db');
+
+const child = spawn(process.execPath, ['server/index.js'], {
+  env: {
+    ...process.env, PORT: String(port), DB_FILE: databaseFile, SEED_DEMO: '1', NODE_ENV: 'development',
+    EMAIL_CODE_TEST_BYPASS: '1', MODULES_ENFORCE: '0',
+    SUPABASE_URL: '', SUPABASE_SERVICE_ROLE_KEY: '', OPENAI_API_KEY: '',
+  },
+  stdio: ['ignore', 'pipe', 'pipe'],
+});
+
+let passed = 0;
+const ok = (label) => { passed += 1; };
+
+try {
+  await new Promise((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error('Démarrage trop long')), 30000);
+    child.stdout.on('data', (data) => {
+      if (String(data).includes('School Net Academy —')) { clearTimeout(timer); resolve(); }
+    });
+    child.once('exit', (code) => { clearTimeout(timer); reject(new Error(`Serveur arrêté : ${code}`)); });
+  });
+
+  async function request(path, method = 'GET', body, cookie = '') {
+    const response = await fetch(`http://127.0.0.1:${port}${path}`, {
+      method,
+      headers: { 'content-type': 'application/json', cookie },
+      body: body === undefined ? undefined : JSON.stringify(body),
+    });
+    const text = await response.text();
+    let data = null;
+    try { data = text ? JSON.parse(text) : null; } catch { /* non-JSON */ }
+    return {
+      status: response.status, text, data,
+      cookie: response.headers.getSetCookie().map((value) => value.split(';')[0]).join('; '),
+    };
+  }
+  async function login(email) {
+    const result = await request('/api/auth/login', 'POST', { email, password: 'demo1234' });
+    assert.equal(result.status, 200, `Connexion ${email} : ${result.text}`);
+    assert(result.cookie, `Session absente pour ${email}.`);
+    return result.cookie;
+  }
+
+  const owner = await login('superadmin@schoolnet.academy');
+  const schoolAdmin = await login('direction@schoolnet.academy');
+
+  // Contrôle d'accès : un administrateur d'établissement ne voit pas la plateforme.
+  const denied = await request('/api/platform/messaging-usage', 'GET', undefined, schoolAdmin);
+  assert.equal(denied.status, 403, `L'accès établissement devrait être refusé (reçu ${denied.status}).`);
+  ok('accès refusé hors plateforme');
+  const anon = await request('/api/platform/messaging-usage');
+  assert.equal(anon.status, 401, `L'accès anonyme devrait être refusé (reçu ${anon.status}).`);
+  ok('accès anonyme refusé');
+
+  // Jeu de données contrôlé pour un établissement donné.
+  const db = new DatabaseSync(databaseFile);
+  db.exec('PRAGMA busy_timeout=5000');
+  const tenant = db.prepare('SELECT id, name FROM tenants ORDER BY created_at LIMIT 1').get();
+  assert(tenant, 'Aucun établissement de démonstration.');
+  db.prepare('DELETE FROM sms_outbox WHERE tenant_id = ?').run(tenant.id);
+  db.prepare('DELETE FROM email_outbox WHERE tenant_id = ?').run(tenant.id);
+
+  const nowIso = new Date().toISOString();
+  const year = nowIso.slice(0, 4);
+  const month = nowIso.slice(0, 7);
+  // Une date de cette année mais ni ce jour ni ce mois (1er janvier), et une date d'une année passée.
+  const janFirst = `${year}-01-01T08:00:00.000Z`;
+  const longAgo = '2020-06-15T08:00:00.000Z';
+  // Si l'exécution a lieu un 1er janvier, décaler pour garder le test déterministe.
+  const thisYearNotToday = month === `${year}-01` ? `${year}-07-15T08:00:00.000Z` : janFirst;
+
+  let n = 0;
+  const insSms = db.prepare('INSERT INTO sms_outbox (id, tenant_id, to_number, body, status, created_at) VALUES (?, ?, ?, ?, ?, ?)');
+  const smsPhone = '+243812345678';
+  insSms.run(`u${n++}`, tenant.id, smsPhone, 'x', 'envoye', nowIso);
+  insSms.run(`u${n++}`, tenant.id, smsPhone, 'x', 'envoye', nowIso);
+  insSms.run(`u${n++}`, tenant.id, smsPhone, 'x', 'simule', nowIso);
+  insSms.run(`u${n++}`, tenant.id, smsPhone, 'x', 'echec', nowIso);          // échec : exclu de la conso
+  insSms.run(`u${n++}`, tenant.id, smsPhone, 'x', 'envoye', thisYearNotToday); // cette année, pas ce mois
+  insSms.run(`u${n++}`, tenant.id, smsPhone, 'x', 'envoye', longAgo);         // année passée
+
+  const insMail = db.prepare('INSERT INTO email_outbox (id, tenant_id, to_email, subject, status, created_at) VALUES (?, ?, ?, ?, ?, ?)');
+  const mailAddr = 'parent.test@example.com';
+  insMail.run(`u${n++}`, tenant.id, mailAddr, 'Reçu de paiement', 'en_attente', nowIso);
+  insMail.run(`u${n++}`, tenant.id, mailAddr, 'Reçu de paiement', 'echec', nowIso);
+  db.close();
+
+  const usage = await request('/api/platform/messaging-usage', 'GET', undefined, owner);
+  assert.equal(usage.status, 200, usage.text);
+  ok('propriétaire autorisé');
+  assert(usage.data && Array.isArray(usage.data.establishments), 'Réponse mal formée.');
+  assert(usage.data.period && usage.data.period.year === year, 'Période (année) incorrecte.');
+  ok('structure et période');
+
+  const entry = usage.data.establishments.find((e) => e.tenantId === tenant.id);
+  assert(entry, `Établissement ${tenant.id} absent de la consommation.`);
+  assert.equal(entry.name, tenant.name, 'Nom d’établissement incorrect.');
+  ok('établissement présent et nommé');
+
+  // Agrégation SMS attendue.
+  assert.equal(entry.sms.day, 3, `SMS jour attendu 3, reçu ${entry.sms.day}.`);
+  ok('SMS du jour (échec exclu)');
+  assert.equal(entry.sms.month, 3, `SMS mois attendu 3, reçu ${entry.sms.month}.`);
+  ok('SMS du mois');
+  assert.equal(entry.sms.year, 4, `SMS année attendu 4, reçu ${entry.sms.year}.`);
+  ok('SMS de l’année');
+  assert.equal(entry.sms.total, 5, `SMS total attendu 5, reçu ${entry.sms.total}.`);
+  ok('SMS total (toutes périodes, échec exclu)');
+  assert.equal(entry.sms.failed, 1, `SMS échecs attendu 1, reçu ${entry.sms.failed}.`);
+  ok('SMS échecs comptés à part');
+
+  // Agrégation e-mail attendue.
+  assert.equal(entry.email.day, 1, `E-mails jour attendu 1, reçu ${entry.email.day}.`);
+  ok('e-mails du jour');
+  assert.equal(entry.email.total, 1, `E-mails total attendu 1, reçu ${entry.email.total}.`);
+  ok('e-mails total');
+  assert.equal(entry.email.failed, 1, `E-mails échecs attendu 1, reçu ${entry.email.failed}.`);
+  ok('e-mails échecs comptés à part');
+
+  // Totaux globaux : au moins nos messages.
+  assert(usage.data.totals.sms.total >= 5 && usage.data.totals.email.total >= 1, 'Totaux globaux incohérents.');
+  ok('totaux globaux agrègent les établissements');
+
+  // Historique : masquage et absence de fuite de contenu.
+  const log = await request(`/api/platform/messaging-usage/${tenant.id}`, 'GET', undefined, owner);
+  assert.equal(log.status, 200, log.text);
+  assert(Array.isArray(log.data.items) && log.data.items.length > 0, 'Historique vide.');
+  ok('historique accessible');
+
+  const serialized = JSON.stringify(log.data);
+  assert(!serialized.includes(smsPhone), 'Le numéro complet ne doit jamais être exposé.');
+  ok('numéro de téléphone masqué');
+  assert(!serialized.includes(mailAddr), 'L’adresse e-mail complète ne doit jamais être exposée.');
+  ok('adresse e-mail masquée');
+  for (const item of log.data.items) {
+    assert(!('body' in item), 'Le contenu du SMS ne doit jamais être renvoyé.');
+    assert(!('html' in item) && !('text_body' in item), 'Le contenu de l’e-mail ne doit jamais être renvoyé.');
+    assert(typeof item.recipient === 'string' && item.recipient.includes('•'), 'Destinataire non masqué.');
+  }
+  ok('aucun contenu de message renvoyé');
+
+  // L'historique d'un établissement inexistant est refusé proprement.
+  const missing = await request('/api/platform/messaging-usage/tenant-inexistant', 'GET', undefined, owner);
+  assert.equal(missing.status, 404, `Établissement inconnu : 404 attendu, reçu ${missing.status}.`);
+  ok('établissement inconnu → 404');
+
+  console.log(`✓ Consommation des messages : agrégation jour/mois/année/total, échecs séparés, accès réservé à la plateforme, destinataires masqués et aucun contenu exposé vérifiés (${passed} contrôles).`);
+} finally {
+  child.kill('SIGTERM');
+  await new Promise((resolve) => child.once('exit', resolve));
+  await rm(dir, { recursive: true, force: true });
+}

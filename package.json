@@ -35,6 +35,7 @@
     "check:payment-gateways": "node scripts/check-payment-gateways.mjs",
     "check:resource-shop": "node scripts/check-resource-shop.mjs",
     "check:platform-content": "node scripts/check-platform-content.mjs && node scripts/check-twilio-whatsapp.mjs",
+    "check:messaging-usage": "node scripts/check-messaging-usage.mjs",
     "check:page-views": "node scripts/check-page-views.mjs",
     "check:platform-reminders": "node scripts/check-platform-reminders.mjs",
     "check:audit": "node scripts/check-audit.mjs",
