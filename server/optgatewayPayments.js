@@ -19,6 +19,7 @@ import { confirmResourcePurchase, failResourcePurchase, RESOURCE_PURCHASE_KIND }
 import { confirmAdmissionOptgateway, failAdmissionOptgatewayPayment } from './admissionOptgateway.js';
 import {
   createPayment, retrievePayment, paymentSucceeded, paymentIdFromEvent,
+  retrieveCheckoutSession, checkoutSessionSucceeded, isCheckoutSessionId, optMethodLabel,
   verifyWebhookSignature, decideOptgatewayEvent, normalizePhone,
 } from './gateways/optgateway.js';
 
@@ -242,18 +243,25 @@ export async function refreshOptgatewayIntent(intent) {
   const credentials = gatewayCredentials(stored.gatewayId);
   if (!credentials?.apiKey) throw fail('Passerelle OPT Gateway introuvable pour ce paiement.', 409);
   if (!intent.external_ref) return { status: intent.status };
-  const payment = await retrievePayment({ apiKey: credentials.apiKey, paymentId: intent.external_ref });
+  // Page hébergée (abonnement) : la référence est une session cs_… relue par
+  // GET /v1/checkout/sessions. Les autres flux (facture, boutique, admission) restent
+  // en paiement direct (pay_…), relu par GET /v1/payments. Même garde de montant exact.
+  const usingSession = isCheckoutSessionId(intent.external_ref);
+  const outcome = usingSession
+    ? await retrieveCheckoutSession({ apiKey: credentials.apiKey, sessionId: intent.external_ref })
+    : await retrievePayment({ apiKey: credentials.apiKey, paymentId: intent.external_ref });
   const expected = { reference: intent.reference, currency: intent.currency, amount: fromMinor(intent.amount_minor, intent.currency) };
-  if (paymentSucceeded(payment, expected)) {
+  const succeeded = usingSession ? checkoutSessionSucceeded(outcome, expected) : paymentSucceeded(outcome, expected);
+  if (succeeded) {
     // Abonnement de l'école : activé seulement après relecture du montant exact.
     if (intent.invoice_id == null && stored.kind === 'subscription') {
-      const activated = activateFromIntent(intent);
+      const activated = activateFromIntent(intent, usingSession ? { methodLabel: optMethodLabel(outcome.method) } : {});
       if (!activated.ok) return { status: 'incoherent', error: activated.error ?? 'Activation impossible.' };
       return { status: 'paye', alreadyConfirmed: Boolean(activated.alreadyConfirmed) };
     }
     // Achat de document : confirmé par le même chemin que Monerails, après relecture OPT.
     if (intent.invoice_id == null && stored.kind === RESOURCE_PURCHASE_KIND) {
-      const result = await confirmResourcePurchase(intent, payment);
+      const result = await confirmResourcePurchase(intent, outcome);
       return result.ok ? { status: 'paye', alreadyConfirmed: Boolean(result.alreadyConfirmed) }
         : { status: 'incoherent', error: result.error };
     }
@@ -264,22 +272,24 @@ export async function refreshOptgatewayIntent(intent) {
         : { status: 'incoherent', error: result.error };
     }
     const result = await confirmIntent(intentOf(intent.reference, intent.school_id), null, {
-      id: payment.id, status: payment.status, amount: payment.amount, currency: payment.currency,
+      id: outcome.id, status: outcome.status, amount: outcome.amount, currency: outcome.currency,
     });
     return { status: 'paye', alreadyConfirmed: Boolean(result?.alreadyConfirmed) };
   }
-  if (['failed', 'expired', 'cancelled'].includes(payment.status)) {
+  // Session : open · completed · expired · cancelled. Paiement direct : + failed.
+  const failedStatuses = usingSession ? ['expired', 'cancelled'] : ['failed', 'expired', 'cancelled'];
+  if (failedStatuses.includes(outcome.status)) {
     run("UPDATE payment_intents SET status = 'echec', payload = ?, updated_at = ? WHERE id = ? AND status = 'en_attente'",
-      JSON.stringify({ ...stored, providerStatus: payment.status }).slice(0, 4000), now(), intent.id);
+      JSON.stringify({ ...stored, providerStatus: outcome.status }).slice(0, 4000), now(), intent.id);
     if (intent.invoice_id == null && stored.kind === RESOURCE_PURCHASE_KIND) {
-      failResourcePurchase(intent, { status: payment.status, failure_message: null });
+      failResourcePurchase(intent, { status: outcome.status, failure_message: null });
     }
     if (intent.invoice_id == null && stored.kind === 'admission') {
       failAdmissionOptgatewayPayment(stored.admissionId, intent.reference);
     }
     return { status: 'echec' };
   }
-  return { status: intent.status, providerStatus: payment.status };
+  return { status: intent.status, providerStatus: outcome.status };
 }
 
 /**
