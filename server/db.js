@@ -2266,6 +2266,9 @@ export function migrate() {
   ensureColumn('students', 'tenant_id', 'TEXT');
   const tenantColumnsBeforePlatformSchema = db.prepare('PRAGMA table_info(tenants)').all().map((column) => column.name);
   db.exec(PLATFORM_SCHEMA);
+  // Quota mensuel de messages (SMS + e-mails) par établissement, fixé par la
+  // super-administration. NULL = aucun plafond. Sert aux alertes de dépassement.
+  ensureColumn('tenants', 'message_quota_monthly', 'INTEGER');
   ensureColumn('tenants', 'institution_type', "TEXT NOT NULL DEFAULT 'ecole'");
   // Dossier administratif (la table tenants n'existe qu'après PLATFORM_SCHEMA) : numéro d'arrêté d'ouverture, unique par pays.
   ensureColumn('tenants', 'arrete_number', 'TEXT');

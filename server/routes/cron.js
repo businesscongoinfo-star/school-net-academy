@@ -36,6 +36,21 @@ router.get('/calendar', async (req, res) => {
   }
 });
 
+/** Quotas de messages : alerte les propriétaires des établissements ayant atteint leur plafond mensuel. Idempotent. */
+router.get('/message-quota', async (req, res) => {
+  if (!isAuthorized(req)) {
+    const configured = Boolean(String(process.env.ATTENDANCE_CRON_SECRET || process.env.CRON_SECRET || '').trim());
+    return res.status(configured ? 401 : 503).json({ error: 'Tâche planifiée indisponible.' });
+  }
+  try {
+    const { runMessageQuotaAlerts } = await import('../messagingQuota.js');
+    const result = await runMessageQuotaAlerts();
+    return res.json({ ok: true, ...result });
+  } catch (error) {
+    return res.status(503).json({ error: String(error?.message ?? error).slice(0, 240) });
+  }
+});
+
 /** Fin d'année : clôture automatique des établissements en mode automatique, avec garde-fous. Idempotent. */
 router.get('/year-end-promotion', async (req, res) => {
   if (!isAuthorized(req)) {

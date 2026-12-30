@@ -21,7 +21,7 @@ const databaseFile = join(dir, 'test.db');
 const child = spawn(process.execPath, ['server/index.js'], {
   env: {
     ...process.env, PORT: String(port), DB_FILE: databaseFile, SEED_DEMO: '1', NODE_ENV: 'development',
-    EMAIL_CODE_TEST_BYPASS: '1', MODULES_ENFORCE: '0',
+    EMAIL_CODE_TEST_BYPASS: '1', MODULES_ENFORCE: '0', ATTENDANCE_CRON_SECRET: 'test-cron-secret',
     SUPABASE_URL: '', SUPABASE_SERVICE_ROLE_KEY: '', OPENAI_API_KEY: '',
   },
   stdio: ['ignore', 'pipe', 'pipe'],
@@ -205,6 +205,59 @@ try {
   const missing = await request('/api/platform/messaging-usage/tenant-inexistant', 'GET', undefined, owner);
   assert.equal(missing.status, 404, `Établissement inconnu : 404 attendu, reçu ${missing.status}.`);
   ok('établissement inconnu → 404');
+
+  // --- Quotas mensuels (Lot 2) ---
+  // Écriture réservée à la plateforme.
+  const quotaDenied = await request(`/api/platform/messaging-usage/${tenant.id}/quota`, 'PUT', { quota: 100 }, schoolAdmin);
+  assert.equal(quotaDenied.status, 403, 'La définition de quota doit rester réservée à la plateforme.');
+  ok('écriture de quota refusée hors plateforme');
+
+  // Valeur invalide rejetée.
+  const quotaBad = await request(`/api/platform/messaging-usage/${tenant.id}/quota`, 'PUT', { quota: -5 }, owner);
+  assert.equal(quotaBad.status, 400, 'Un quota négatif doit être rejeté.');
+  ok('quota invalide rejeté');
+
+  // Définir un quota, puis le relire dans la consommation.
+  const setQuota = await request(`/api/platform/messaging-usage/${tenant.id}/quota`, 'PUT', { quota: 4 }, owner);
+  assert.equal(setQuota.status, 200, setQuota.text);
+  assert.equal(setQuota.data.quota, 4, 'Quota non enregistré.');
+  ok('quota défini');
+  const afterSet = await request('/api/platform/messaging-usage', 'GET', undefined, owner);
+  const q = afterSet.data.establishments.find((e) => e.tenantId === tenant.id);
+  assert.equal(q.quota, 4, `Quota attendu 4 dans la consommation, reçu ${q.quota}.`);
+  ok('quota renvoyé par la consommation');
+
+  // Alerte de dépassement via la tâche planifiée : usage du mois (3 SMS + 1 e-mail = 4) >= quota 4.
+  async function cron(pathname) {
+    const r = await fetch(`http://127.0.0.1:${port}${pathname}`, { headers: { authorization: 'Bearer test-cron-secret' } });
+    return { status: r.status, data: await r.json().catch(() => null) };
+  }
+  // Protection : sans jeton, la tâche est refusée.
+  const cronNoAuth = await fetch(`http://127.0.0.1:${port}/api/cron/message-quota`);
+  assert.equal(cronNoAuth.status, 401, 'La tâche de quota doit exiger le secret cron.');
+  ok('tâche de quota protégée par secret');
+
+  const alerts = await cron('/api/cron/message-quota');
+  assert.equal(alerts.status, 200, JSON.stringify(alerts.data));
+  assert(alerts.data.alerted >= 1, `Au moins une alerte de dépassement attendue, reçu ${alerts.data.alerted}.`);
+  ok('alerte de dépassement déclenchée');
+  // Idempotence : un second passage ne ré-alerte pas le même mois.
+  const again = await cron('/api/cron/message-quota');
+  assert.equal(again.data.alerted, 0, `Aucune ré-alerte attendue le même mois, reçu ${again.data.alerted}.`);
+  ok('alerte idempotente (une fois par mois)');
+
+  // Les propriétaires ont bien reçu une notification in-app.
+  const dbChk = new DatabaseSync(databaseFile);
+  const notif = dbChk.prepare("SELECT COUNT(*) AS c FROM notifications WHERE kind = 'quota_messages' AND tenant_id = ?").get(tenant.id);
+  dbChk.close();
+  assert(Number(notif.c) >= 1, 'Aucune notification de quota créée pour les propriétaires.');
+  ok('notification in-app créée pour les propriétaires');
+
+  // Retrait du quota.
+  const clearQuota = await request(`/api/platform/messaging-usage/${tenant.id}/quota`, 'PUT', { quota: null }, owner);
+  assert.equal(clearQuota.status, 200, clearQuota.text);
+  assert.equal(clearQuota.data.quota, null, 'Le quota aurait dû être retiré.');
+  ok('quota retiré');
 
   console.log(`✓ Consommation des messages : agrégation jour/mois/année/total, échecs séparés, accès réservé à la plateforme, destinataires masqués et aucun contenu exposé vérifiés (${passed} contrôles).`);
 } finally {

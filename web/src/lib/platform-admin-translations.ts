@@ -29,6 +29,15 @@ export const PLATFORM_ADMIN_TRANSLATIONS: Record<string, UiTranslation> = {
   "Plage": ["Range", "Kipindi", "النطاق", "Intervalo"],
   "Évolution (12 derniers mois)": ["Trend (last 12 months)", "Mwenendo (miezi 12 iliyopita)", "التطور (آخر 12 شهرًا)", "Evolução (últimos 12 meses)"],
   "Exporter (CSV)": ["Export (CSV)", "Hamisha (CSV)", "تصدير (CSV)", "Exportar (CSV)"],
+  // Quotas mensuels de messages par établissement.
+  "Quota mis à jour.": ["Quota updated.", "Kiwango kimesasishwa.", "تم تحديث الحصة.", "Quota atualizado."],
+  "{count} établissement(s) au-dessus de leur quota mensuel.": ["{count} establishment(s) over their monthly quota.", "Taasisi {count} zimezidi kiwango chao cha mwezi.", "{count} مؤسسة تجاوزت حصتها الشهرية.", "{count} estabelecimento(s) acima da quota mensal."],
+  "Quota (mois)": ["Quota (month)", "Kiwango (mwezi)", "الحصة (شهر)", "Quota (mês)"],
+  "Modifier le quota": ["Edit quota", "Hariri kiwango", "تعديل الحصة", "Editar quota"],
+  "Quota mensuel de messages": ["Monthly message quota", "Kiwango cha ujumbe cha mwezi", "الحصة الشهرية للرسائل", "Quota mensal de mensagens"],
+  "Plafond mensuel de messages (SMS + e-mails) pour {name}. Laissez vide pour aucun plafond. Au dépassement, les propriétaires reçoivent une alerte.": ["Monthly message ceiling (SMS + emails) for {name}. Leave empty for no ceiling. When exceeded, owners receive an alert.", "Kikomo cha ujumbe cha mwezi (SMS + barua pepe) kwa {name}. Acha wazi kwa bila kikomo. Kikizidi, wamiliki hupokea tahadhari.", "الحد الأقصى الشهري للرسائل (SMS + البريد الإلكتروني) لـ {name}. اتركه فارغًا لعدم وجود حد. عند التجاوز يتلقى المالكون تنبيهًا.", "Limite mensal de mensagens (SMS + e-mails) para {name}. Deixe vazio para sem limite. Ao exceder, os proprietários recebem um alerta."],
+  "Quota (messages par mois)": ["Quota (messages per month)", "Kiwango (ujumbe kwa mwezi)", "الحصة (رسائل في الشهر)", "Quota (mensagens por mês)"],
+  "Aucun plafond": ["No ceiling", "Hakuna kikomo", "بدون حد", "Sem limite"],
   // Publication des offres sur le site public (super-administration).
   "Prix affiché": ["Price shown", "Bei imeonyeshwa", "عرض السعر", "Preço exibido"],
   "Prix masqué": ["Price hidden", "Bei imefichwa", "السعر مخفي", "Preço oculto"],

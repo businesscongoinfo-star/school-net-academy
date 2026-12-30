@@ -8432,3 +8432,10 @@ a.media-support-name:hover { text-decoration: underline; }
 /* Filtre par dates de la consommation : champs compacts alignés. */
 .field-inline { margin: 0; }
 .field-inline .input { min-width: 150px; }
+
+/* Quotas de messages : alerte de dépassement et pastille d'utilisation. */
+.usage-alert { display: flex; gap: 10px; align-items: flex-start; padding: 12px 14px; border: 1px solid #f3c6b4; background: #fdf1ea; border-radius: 12px; color: #8a3d1a; }
+.usage-alert svg { flex: none; margin-top: 2px; }
+.quota-chip { display: inline-block; padding: 2px 8px; border-radius: 999px; background: var(--accent-soft); color: var(--accent-ink); font-variant-numeric: tabular-nums; }
+.quota-chip.near { background: #fdf1ea; color: #8a3d1a; }
+.quota-chip.over { background: #fde7e7; color: var(--danger); font-weight: 650; }
