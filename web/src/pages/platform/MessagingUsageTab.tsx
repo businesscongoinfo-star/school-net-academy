@@ -1,9 +1,11 @@
 import { useLanguage as useLanguageForStaticUI, translate as translateStaticUI } from '../../lib/language';
 import { useState } from 'react';
-import { useQuery } from '@tanstack/react-query';
-import { Gauge, MessageSquare, Mail, ChevronRight, X, Inbox, Download } from 'lucide-react';
-import { get, qs } from '../../lib/api';
-import { Badge, Button, Card, EmptyState, Field, Input, StatCard, TableSkeleton, Tabs } from '../../components/ui';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { Gauge, MessageSquare, Mail, ChevronRight, X, Inbox, Download, Pencil, AlertTriangle } from 'lucide-react';
+import { ApiError, get, put, qs } from '../../lib/api';
+import { Badge, Button, Card, EmptyState, Field, IconButton, Input, StatCard, TableSkeleton, Tabs } from '../../components/ui';
+import { Modal } from '../../components/overlays';
+import { useToast } from '../../components/toast';
 import type { Tone } from '../../components/tone';
 import { formatNumber, formatDateTime } from '../../lib/format';
 import { downloadCsv, datedFilename } from '../../lib/csv';
@@ -23,6 +25,7 @@ type Establishment = {
   tenantId: string | null;
   name: string | null;
   status: string | null;
+  quota: number | null;
   sms: Usage;
   email: Usage;
   totalSent: number;
@@ -45,19 +48,41 @@ type MonthlyResponse = { tenantId: string | null; months: MonthPoint[] };
 type Period = 'day' | 'month' | 'year' | 'total' | 'range';
 type Translate = (text: string, values?: Readonly<Record<string, string | number>>) => string;
 
-export function MessagingUsageTab() {
+export function MessagingUsageTab({ canManageQuota = false }: { canManageQuota?: boolean }) {
   const __snaLanguage = useLanguageForStaticUI();
   const __snaT: Translate = (text, values) => translateStaticUI(__snaLanguage, text, values);
+  const queryClient = useQueryClient();
+  const { success, error: toastError } = useToast();
   const [period, setPeriod] = useState<Period>('month');
   const [selected, setSelected] = useState<Establishment | null>(null);
   const [from, setFrom] = useState('');
   const [to, setTo] = useState('');
+  const [quotaEdit, setQuotaEdit] = useState<Establishment | null>(null);
+  const [quotaValue, setQuotaValue] = useState('');
   const rangeActive = Boolean(from && to);
 
   const { data, isLoading } = useQuery({
     queryKey: ['platform', 'messaging-usage', from, to],
     queryFn: () => get<UsageResponse>(`/platform/messaging-usage${qs({ from: rangeActive ? from : '', to: rangeActive ? to : '' })}`),
   });
+
+  const saveQuota = useMutation({
+    mutationFn: (payload: { tenantId: string; quota: number | null }) =>
+      put<{ ok: boolean }>(`/platform/messaging-usage/${encodeURIComponent(payload.tenantId)}/quota`, { quota: payload.quota }),
+    onSuccess: () => {
+      success(__snaT('Quota mis à jour.'));
+      setQuotaEdit(null);
+      queryClient.invalidateQueries({ queryKey: ['platform', 'messaging-usage'] });
+    },
+    onError: (err) => toastError(err instanceof ApiError ? err.message : __snaT('Mise à jour impossible.')),
+  });
+
+  const monthUsed = (row: Establishment) => row.sms.month + row.email.month;
+  const quotaRatio = (row: Establishment) => (row.quota && row.quota > 0 ? monthUsed(row) / row.quota : 0);
+  const openQuotaEditor = (row: Establishment) => {
+    setQuotaEdit(row);
+    setQuotaValue(row.quota != null ? String(row.quota) : '');
+  };
   const { data: monthly } = useQuery({
     queryKey: ['platform', 'messaging-usage-monthly'],
     queryFn: () => get<MonthlyResponse>('/platform/messaging-usage-monthly'),
@@ -72,6 +97,7 @@ export function MessagingUsageTab() {
   const rows = data?.establishments ?? [];
   const sorted = [...rows].sort((a, b) => (b.sms[effectivePeriod] + b.email[effectivePeriod]) - (a.sms[effectivePeriod] + a.email[effectivePeriod]));
   const grandTotal = (channel: 'sms' | 'email', p: Period) => data?.totals[channel][p] ?? 0;
+  const overQuota = rows.filter((r) => r.quota && r.quota > 0 && monthUsed(r) >= r.quota);
 
   const periodOptions: { value: Period; label: string }[] = [
     { value: 'day', label: periodLabel.day },
@@ -115,6 +141,16 @@ export function MessagingUsageTab() {
         </div>
       </div>
 
+      {overQuota.length > 0 && (
+        <div className="usage-alert" role="status">
+          <AlertTriangle size={18} aria-hidden="true" />
+          <div>
+            <strong>{__snaT('{count} établissement(s) au-dessus de leur quota mensuel.', { count: overQuota.length })}</strong>
+            <div className="small">{overQuota.slice(0, 6).map((r) => `${r.name || __snaT('Plateforme (sans établissement)')} (${formatNumber(monthUsed(r))}/${formatNumber(r.quota ?? 0)})`).join(' · ')}</div>
+          </div>
+        </div>
+      )}
+
       <div className="grid grid-4">
         <StatCard label={`${__snaT('SMS')} · ${__snaT('Aujourd’hui')}`} value={formatNumber(grandTotal('sms', 'day'))} icon={MessageSquare} loading={isLoading} foot={__snaT('{count} ce mois', { count: formatNumber(grandTotal('sms', 'month')) })} />
         <StatCard label={`${__snaT('SMS')} · ${__snaT('Cette année')}`} value={formatNumber(grandTotal('sms', 'year'))} icon={MessageSquare} tone="info" loading={isLoading} foot={__snaT('{count} au total', { count: formatNumber(grandTotal('sms', 'total')) })} />
@@ -155,6 +191,7 @@ export function MessagingUsageTab() {
                   <th className="num">{`${__snaT('E-mails')} · ${periodLabel[effectivePeriod]}`}</th>
                   <th className="num">{__snaT('Total messages')}</th>
                   <th className="num">{__snaT('Échecs')}</th>
+                  <th className="num">{__snaT('Quota (mois)')}</th>
                   <th aria-hidden="true" />
                 </tr>
               </thead>
@@ -172,6 +209,14 @@ export function MessagingUsageTab() {
                       <td className="num">{formatNumber(row.email[effectivePeriod])}</td>
                       <td className="num"><strong>{formatNumber(row.sms[effectivePeriod] + row.email[effectivePeriod])}</strong></td>
                       <td className="num">{failed > 0 ? <span style={{ color: 'var(--danger)' }}>{formatNumber(failed)}</span> : '—'}</td>
+                      <td className="num" onClick={(e) => { if (canManageQuota && row.tenantId) { e.stopPropagation(); openQuotaEditor(row); } }}>
+                        {row.quota && row.quota > 0 ? (
+                          <span className={`quota-chip${quotaRatio(row) >= 1 ? ' over' : quotaRatio(row) >= 0.8 ? ' near' : ''}`}>
+                            {formatNumber(monthUsed(row))} / {formatNumber(row.quota)}
+                          </span>
+                        ) : <span className="muted">—</span>}
+                        {canManageQuota && row.tenantId && <IconButton icon={Pencil} label={__snaT('Modifier le quota')} size={14} onClick={(e) => { e.stopPropagation(); openQuotaEditor(row); }} />}
+                      </td>
                       <td className="num"><ChevronRight size={16} aria-hidden="true" /></td>
                     </tr>
                   );
@@ -184,6 +229,26 @@ export function MessagingUsageTab() {
       </Card>
 
       {selected && <HistoryPanel establishment={selected} onClose={() => setSelected(null)} __snaT={__snaT} />}
+
+      {quotaEdit && (
+        <Modal open onClose={() => setQuotaEdit(null)} title={__snaT('Quota mensuel de messages')}>
+          <div className="stack gap-16">
+            <p className="small muted">{__snaT('Plafond mensuel de messages (SMS + e-mails) pour {name}. Laissez vide pour aucun plafond. Au dépassement, les propriétaires reçoivent une alerte.', { name: quotaEdit.name || __snaT('Plateforme (sans établissement)') })}</p>
+            <Field label={__snaT('Quota (messages par mois)')} htmlFor="quota-input">
+              <Input id="quota-input" type="number" min={0} step={1} value={quotaValue}
+                placeholder={__snaT('Aucun plafond')}
+                onChange={(e) => setQuotaValue(e.target.value)} />
+            </Field>
+            <div className="row gap-8" style={{ justifyContent: 'flex-end' }}>
+              <Button variant="ghost" onClick={() => setQuotaEdit(null)}>{__snaT('Annuler')}</Button>
+              <Button variant="primary" loading={saveQuota.isPending}
+                onClick={() => quotaEdit.tenantId && saveQuota.mutate({ tenantId: quotaEdit.tenantId, quota: quotaValue.trim() === '' ? null : Number(quotaValue) })}>
+                {__snaT('Enregistrer')}
+              </Button>
+            </div>
+          </div>
+        </Modal>
+      )}
     </div>
   );
 }

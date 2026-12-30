@@ -4301,7 +4301,7 @@ router.get('/messaging-usage', requirePlatform(...USAGE_ROLES), asyncHandler(asy
   const smsMap = usageByTenant('sms_outbox', dayKey, monthKey, yearKey, range);
   const emailMap = usageByTenant('email_outbox', dayKey, monthKey, yearKey, range);
 
-  const tenants = all('SELECT id, name, status FROM tenants');
+  const tenants = all('SELECT id, name, status, message_quota_monthly AS quota FROM tenants');
   const byId = new Map(tenants.map((t) => [t.id, t]));
 
   // Clés présentes dans les files mais sans établissement connu (messages de la
@@ -4321,6 +4321,7 @@ router.get('/messaging-usage', requirePlatform(...USAGE_ROLES), asyncHandler(asy
       tenantId: id,
       name: tenant ? tenant.name : null,
       status: tenant ? tenant.status : null,
+      quota: tenant && tenant.quota != null ? Number(tenant.quota) : null,
       sms, email,
       totalSent: sms.total + email.total,
     });
@@ -4334,7 +4335,7 @@ router.get('/messaging-usage', requirePlatform(...USAGE_ROLES), asyncHandler(asy
   if (platformSms || platformEmail) {
     const sms = platformSms ?? EMPTY_USAGE;
     const email = platformEmail ?? EMPTY_USAGE;
-    rows.push({ tenantId: null, name: null, status: 'plateforme', sms, email, totalSent: sms.total + email.total });
+    rows.push({ tenantId: null, name: null, status: 'plateforme', quota: null, sms, email, totalSent: sms.total + email.total });
     totalsSms = sumUsage(totalsSms, sms);
     totalsEmail = sumUsage(totalsEmail, email);
   }
@@ -4395,6 +4396,33 @@ router.get('/messaging-usage-monthly', requirePlatform(...USAGE_ROLES), asyncHan
     tenantId: rawTenant || null,
     months: months.map((m) => ({ month: m, sms: smsSeries.get(m) ?? 0, email: emailSeries.get(m) ?? 0 })),
   });
+}));
+
+/**
+ * Fixe (ou retire) le quota mensuel de messages d'un établissement.
+ * body: { quota: number >= 0 } pour définir, { quota: null } pour retirer.
+ */
+router.put('/messaging-usage/:tenantId/quota', requirePlatform('owner', 'manager'), asyncHandler(async (req, res) => {
+  const tenant = get('SELECT id, name, message_quota_monthly AS quota FROM tenants WHERE id = ?', req.params.tenantId);
+  if (!tenant) throw notFound('Établissement introuvable.');
+
+  const raw = req.body?.quota;
+  let quota = null;
+  if (raw !== null && raw !== undefined && raw !== '') {
+    const n = Number(raw);
+    if (!Number.isInteger(n) || n < 0 || n > 10_000_000) {
+      throw badRequest('Le quota doit être un entier positif (ou vide pour aucun plafond).');
+    }
+    quota = n;
+  }
+
+  run('UPDATE tenants SET message_quota_monthly = ?, updated_at = ? WHERE id = ?', quota, now(), tenant.id);
+  recordAudit({
+    req, action: 'etablissement.quota_messages', entity: 'tenant', entityId: tenant.id,
+    before: { quota: tenant.quota != null ? Number(tenant.quota) : null }, after: { quota },
+  });
+  await persistNow();
+  res.json({ ok: true, tenantId: tenant.id, quota });
 }));
 
 /** Masque un destinataire (téléphone ou e-mail) pour l'historique. */
