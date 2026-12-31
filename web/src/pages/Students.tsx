@@ -6,7 +6,7 @@ import {
   Plus, Pencil, Trash2, Users, UserPlus, Wallet, GraduationCap, Phone, Mail, MapPin,
   CalendarDays, FileText, ArrowRight, SearchX, Eye, Award, AlertTriangle, Download,
   CreditCard, Printer, Camera, ImagePlus, UserRound, Loader2, Upload, FileSpreadsheet,
-  Copy, Check, ShieldCheck, KeyRound,
+  Copy, Check, ShieldCheck, KeyRound, Share2,
 } from 'lucide-react';
 import { del, get, patch, post, qs, ApiError } from '../lib/api';
 import { isOfflineQueued } from '../lib/offline';
@@ -1361,6 +1361,36 @@ function ParentChildAccount({
   const [accessCode, setAccessCode] = useState<{ code: string; loginId: string; expiresAt: string } | null>(null);
   const [copied, setCopied] = useState(false);
   const childAccess = access;
+  const loginUrl = `${window.location.origin}/connexion`;
+  const schoolName = childAccess?.schoolName ?? 'School Net Academy';
+
+  /** Message complet, prêt à transmettre à l'enfant (WhatsApp, SMS, e-mail). */
+  function credentialsMessage(loginId: string, code: string, expiresAt: string) {
+    return [
+      tr('Bonjour {name}, voici ton accès à ton espace {school} :', { name: studentName, school: schoolName }),
+      tr('Adresse : {url}', { url: loginUrl }),
+      tr('Identifiant : {loginId}', { loginId }),
+      tr('Code d’accès : {code} (valable jusqu’au {date})', {
+        code,
+        date: new Date(expiresAt).toLocaleString('fr-FR', { dateStyle: 'medium', timeStyle: 'short' }),
+      }),
+      tr('À ta première connexion, saisis l’identifiant et le code, puis choisis ton mot de passe.'),
+    ].join('\n');
+  }
+
+  /** Partage natif (WhatsApp, SMS…) si disponible, sinon copie dans le presse-papiers. */
+  async function shareOrCopy(text: string) {
+    const nav = typeof navigator !== 'undefined' ? navigator : undefined;
+    if (nav && typeof nav.share === 'function') {
+      try { await nav.share({ title: tr('Accès à l’espace élève'), text }); return; }
+      catch { /* partage annulé : on retombe sur la copie */ }
+    }
+    try {
+      await nav?.clipboard?.writeText(text);
+      setCopied(true);
+      toast.success(tr('Message copié'), tr('Collez-le dans WhatsApp, un SMS ou un e-mail.'));
+    } catch { setCopied(false); }
+  }
 
   function saveAccess(next: NonNullable<StudentDetail['childAccess']>) {
     queryClient.setQueryData<StudentDetail>(['student', studentId], (current) => current
@@ -1438,6 +1468,12 @@ function ParentChildAccount({
       ) : childAccess.status === 'non_cree' ? (
         <div className="stack gap-8 mt-12">
           <p className="small muted">Créez un code d’accès : votre enfant s’en sert avec son identifiant pour entrer dans son espace, puis choisit son mot de passe.</p>
+          <ol className="child-access-steps small">
+            <li>{tr('Générez le code d’accès ci-dessous.')}</li>
+            <li>{tr('Partagez l’identifiant et le code avec votre enfant (bouton « Partager »).')}</li>
+            <li>{tr('Votre enfant se connecte sur la page de connexion, puis choisit son mot de passe.')}</li>
+          </ol>
+          <p className="tiny muted">{tr('Page de connexion : {url}', { url: loginUrl })}</p>
           <div className="row gap-8 wrap">
             <Button variant="primary" icon={KeyRound} loading={issueCode.isPending}
               disabled={busy || studentStatus !== 'actif'} onClick={() => { setError(''); issueCode.mutate(); }}>
@@ -1489,16 +1525,22 @@ function ParentChildAccount({
           })}</p>
         </div>
         <div className="access-code-box">
+          <span className="tiny muted">{tr('Adresse')}</span>
+          <code>{loginUrl}</code>
           <span className="tiny muted">Identifiant</span>
           <code>{accessCode.loginId}</code>
           <span className="tiny muted">Code</span>
           <code className="access-code-value">{accessCode.code}</code>
         </div>
         <div className="row gap-8 wrap">
-          <Button size="sm" variant="secondary" onClick={() => {
-            void navigator.clipboard?.writeText(`Identifiant : ${accessCode.loginId}\nCode d’accès : ${accessCode.code}`)
+          <Button size="sm" variant="primary" icon={Share2}
+            onClick={() => void shareOrCopy(credentialsMessage(accessCode.loginId, accessCode.code, accessCode.expiresAt))}>
+            {tr('Partager')}
+          </Button>
+          <Button size="sm" variant="secondary" icon={Copy} onClick={() => {
+            void navigator.clipboard?.writeText(credentialsMessage(accessCode.loginId, accessCode.code, accessCode.expiresAt))
               .then(() => setCopied(true)).catch(() => setCopied(false));
-          }}>{copied ? 'Copié' : 'Copier'}</Button>
+          }}>{copied ? tr('Copié') : tr('Copier le message')}</Button>
           <Button size="sm" variant="ghost" onClick={() => setAccessCode(null)}>Masquer le code</Button>
         </div>
       </div>}

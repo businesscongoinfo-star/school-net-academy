@@ -7703,6 +7703,11 @@ a.media-support-name:hover { text-decoration: underline; }
   .access-code-box { grid-template-columns: 1fr; }
   .access-code-box .access-code-value { font-size: 20px; }
 }
+.child-access-steps {
+  margin: 0; padding-left: 1.3em; display: grid; gap: 4px; color: var(--muted, #475569);
+}
+.child-access-steps li { padding-left: 2px; }
+.child-access-steps li::marker { color: var(--accent, #15b089); font-weight: 700; }
 
 /* ---------- Style unifié des tableaux de bord : en-tête bleu, raccourcis en tuiles ---------- */
 .hello-card {
