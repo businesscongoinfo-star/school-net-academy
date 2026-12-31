@@ -4633,6 +4633,12 @@ type IntegrationsPayload = {
     verified?: boolean | null; providerStatus?: string | null; providerChecked?: boolean;
     records?: { type: string | null; name: string; value: string; status: string | null; priority?: number | null }[];
     providerError?: string | null; fallbackDomain?: string | null;
+    spf?: boolean | null; dkim?: boolean | null; dmarc?: string | boolean | null; relay?: boolean;
+    deliverability?: {
+      spf: boolean | null; dkim: boolean | null; dmarc: string | boolean | null;
+      score: number; total: number; missing: string[]; authenticated: boolean;
+      records: { type: string; host: string; name: string; value: string; help: string }[];
+    };
   };
   persistence: { mode: string; version: number | null; lastSyncAt: string | null; lastError: string | null };
   sms: { configured: boolean; provider: string | null; sender: string; hint: string | null; source: string | null };
@@ -5516,6 +5522,21 @@ function IntegrationsTab() {
   const sender = data?.sender;
   const senderDomain = sender?.domain ?? null;
   const senderRecords = sender?.records ?? [];
+  const deliver = sender?.deliverability ?? null;
+  // Un fournisseur qui envoie « au nom du domaine » (Brevo, SMTP) dépend de
+  // l'authentification DNS du domaine ; un relais Apps Script, non.
+  const showDeliverability = Boolean(deliver && senderDomain && !sender?.relay
+    && (mail?.provider === 'brevo' || mail?.provider === 'smtp'));
+  const authState = (value: boolean | string | null | undefined, kind: 'bool' | 'dmarc'):
+    { tone: 'success' | 'warning' | 'danger' | 'neutral'; label: string } => {
+    if (value === null || value === undefined) return { tone: 'neutral', label: __snaT('Inconnu') };
+    if (kind === 'dmarc') {
+      if (value === false) return { tone: 'danger', label: __snaT('Manquant') };
+      if (value === 'none') return { tone: 'warning', label: __snaT('Présent (p=none)') };
+      return { tone: 'success', label: __snaT('OK') };
+    }
+    return value ? { tone: 'success', label: __snaT('OK') } : { tone: 'danger', label: __snaT('Manquant') };
+  };
   const senderProblem = mail?.provider === 'resend' && sender?.resendDev
     ? __snaT('L’adresse de test Resend @resend.dev n’est jamais utilisée pour les destinataires. Les envois nécessitent un domaine vérifié ou un expéditeur de secours autorisé; sinon, ils échouent.')
     : senderDomain && mail?.provider === 'resend'
@@ -5648,6 +5669,34 @@ function IntegrationsTab() {
                 )}
                 <p className="small muted">{<StaticText source={"En attendant la vérification, choisissez un fournisseur et un expéditeur déjà autorisés. Envoyez ensuite un test à une adresse que vous contrôlez; l’acceptation du relais ne garantit pas la réception."} />}{sender?.fallbackDomain ? ` ${__snaT('Repli automatique actuel : {domain}.', { domain: sender.fallbackDomain })}` : ''}
                 </p>
+              </div>
+            </div>
+          )}
+          {showDeliverability && deliver && (
+            <div className={`callout ${deliver.authenticated ? 'info' : 'warning'}`}>
+              <ShieldCheck size={17} />
+              <div className="grow">
+                <strong>{__snaT('Délivrabilité (anti-spam) — {domain}', { domain: senderDomain ?? '' })}</strong>
+                <p className="small">{__snaT('Pour que vos e-mails arrivent dans la boîte de réception et non dans les spams, le domaine d’expédition doit être authentifié. Voici l’état des trois signaux que vérifient Gmail et Outlook :')}</p>
+                <div className="row gap-8" style={{ flexWrap: 'wrap', margin: '8px 0' }}>
+                  {([['SPF', authState(deliver.spf, 'bool')], ['DKIM', authState(deliver.dkim, 'bool')], ['DMARC', authState(deliver.dmarc, 'dmarc')]] as const).map(([label, st]) => (
+                    <span key={label} className="row gap-6" style={{ alignItems: 'center' }}>
+                      <strong className="tiny">{label}</strong><Badge tone={st.tone}>{st.label}</Badge>
+                    </span>
+                  ))}
+                </div>
+                {deliver.missing.length > 0 && (
+                  <div className="stack gap-6 mt-8">
+                    <span className="small">{__snaT('Enregistrements à publier chez votre hébergeur DNS (là où le domaine est géré) :')}</span>
+                    {deliver.records.filter((r) => deliver.missing.includes(r.name)).map((record) => (
+                      <div key={record.name} className="tiny" style={{ wordBreak: 'break-word' }}>
+                        <strong>{record.name}</strong> · <span className="muted">{record.type}</span> · {record.host} → <code>{record.value}</code>
+                        <div className="muted">{record.help}</div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+                <p className="small muted" style={{ marginTop: 8 }}>{__snaT('Après publication, les enregistrements DNS peuvent mettre jusqu’à 48 h à se propager. Cliquez sur « Actualiser » pour revérifier.')}</p>
               </div>
             </div>
           )}

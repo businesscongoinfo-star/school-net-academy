@@ -474,8 +474,23 @@ async function resendDomainStatus(apiKey, domain) {
  * le contrôle vaut pour tous les fournisseurs qui envoient au nom du domaine.
  */
 const authChecks = new Map();
-async function dnsAuthStatus(domain) {
-  const cached = authChecks.get(domain);
+
+/**
+ * Sélecteurs DKIM courants à sonder selon le fournisseur. Un domaine est
+ * considéré « signé » dès qu'un de ces sélecteurs publie une clé (TXT) ou une
+ * délégation (CNAME, cas de Brevo/Resend). Liste volontairement courte pour
+ * garder la sonde rapide.
+ */
+function dkimSelectors(provider) {
+  const common = ['default', 'google', 's1', 's2', 'k1', 'dkim', 'selector1', 'selector2'];
+  if (provider === 'brevo') return ['brevo1', 'brevo2', 'mail', ...common];
+  if (provider === 'resend') return ['resend', 'resend2', ...common];
+  return ['mail', 'brevo1', 'resend', ...common];
+}
+
+async function dnsAuthStatus(domain, provider = null) {
+  const key = `${domain}|${provider ?? ''}`;
+  const cached = authChecks.get(key);
   if (cached && Date.now() - cached.at < DIAG_CACHE_MS) return cached.value;
   const dns = await import('node:dns/promises');
   const records = async (name) => {
@@ -486,14 +501,82 @@ async function dnsAuthStatus(domain) {
       return error?.code === 'ENODATA' || error?.code === 'ENOTFOUND' ? [] : null;
     }
   };
+  const cname = async (name) => {
+    try {
+      const rows = await withTimeout(dns.resolveCname(name), 2500);
+      return Array.isArray(rows) && rows.length ? rows : [];
+    } catch (error) {
+      return error?.code === 'ENODATA' || error?.code === 'ENOTFOUND' ? [] : null;
+    }
+  };
   const spfRecords = await records(domain);
   const dmarcRecords = await records(`_dmarc.${domain}`);
   const spf = spfRecords === null ? null : spfRecords.some((r) => /^v=spf1\b/i.test(r));
   const dmarcLine = dmarcRecords === null ? null : dmarcRecords.find((r) => /^v=DMARC1\b/i.test(r)) ?? null;
   const dmarc = dmarcRecords === null ? null : dmarcLine ? (dmarcLine.match(/\bp=(\w+)/i)?.[1] ?? 'none').toLowerCase() : false;
-  const value = { spf, dmarc };
-  authChecks.set(domain, { at: Date.now(), value });
+
+  // DKIM : un sélecteur signé suffit. On sonde en parallèle (TXT = clé publiée,
+  // CNAME = délégation au fournisseur). Réseau en panne sur tous = inconnu (null).
+  const selectors = dkimSelectors(provider);
+  const probes = await Promise.all(selectors.map(async (selector) => {
+    const name = `${selector}._domainkey.${domain}`;
+    const [txt, cn] = await Promise.all([records(name), cname(name)]);
+    const txtSigned = Array.isArray(txt) && txt.some((r) => /(?:^|;)\s*(?:v=DKIM1|k=rsa|p=[A-Za-z0-9+/])/i.test(r));
+    const cnameSigned = Array.isArray(cn) && cn.length > 0;
+    if (txtSigned || cnameSigned) return { found: true, unknown: false };
+    const unknown = txt === null && cn === null;
+    return { found: false, unknown };
+  }));
+  const dkim = probes.some((p) => p.found) ? true
+    : probes.every((p) => p.unknown) ? null : false;
+
+  const value = { spf, dmarc, dkim };
+  authChecks.set(key, { at: Date.now(), value });
   return value;
+}
+
+/**
+ * Enregistrements DNS recommandés pour authentifier le domaine d'expédition.
+ * SPF et DMARC sont universels ; DKIM dépend du fournisseur (clé générée dans
+ * son tableau de bord), on renvoie donc une consigne plutôt qu'une valeur.
+ */
+export function recommendedDnsRecords(domain, provider) {
+  if (!domain) return [];
+  const spfInclude = provider === 'brevo' ? 'include:spf.brevo.com'
+    : provider === 'resend' ? 'include:amazonses.com'
+      : provider === 'smtp' ? 'include:_spf.votre-fournisseur'
+        : 'include:spf.brevo.com';
+  const dkimHint = provider === 'brevo'
+    ? 'Dans Brevo → Expéditeurs & domaines → Domaines, lancez « Authentifier ce domaine » : Brevo affiche deux enregistrements CNAME (brevo1._domainkey et brevo2._domainkey) à publier, plus un enregistrement de vérification.'
+    : provider === 'resend'
+      ? 'Dans Resend → Domains, ajoutez le domaine : Resend affiche les enregistrements DKIM (resend._domainkey) et SPF à publier, puis vérifiez.'
+      : 'Dans le tableau de bord de votre fournisseur d’envoi, activez l’authentification du domaine (DKIM) : il affiche le ou les enregistrements à publier.';
+  return [
+    { type: 'TXT', host: domain, name: 'SPF', value: `v=spf1 ${spfInclude} ~all`,
+      help: 'Autorise votre fournisseur à envoyer au nom du domaine. Un seul enregistrement SPF par domaine : fusionnez les « include » si vous en avez déjà un.' },
+    { type: 'CNAME/TXT', host: `(sélecteur)._domainkey.${domain}`, name: 'DKIM', value: dkimHint,
+      help: 'Signature cryptographique de vos e-mails : c’est le signal le plus fort pour éviter le spam.' },
+    { type: 'TXT', host: `_dmarc.${domain}`, name: 'DMARC', value: `v=DMARC1; p=none; rua=mailto:postmaster@${domain}`,
+      help: 'Indique aux boîtes de réception comment traiter les messages non authentifiés et vous envoie des rapports. Commencez par p=none, puis durcissez vers quarantine une fois SPF et DKIM en place.' },
+  ];
+}
+
+/** Score et synthèse de délivrabilité (part des contrôles d'authentification réussis). */
+function deliverabilityFrom(domain, provider, auth) {
+  const spfOk = auth.spf === true;
+  const dkimOk = auth.dkim === true;
+  const dmarcOk = auth.dmarc && auth.dmarc !== false && auth.dmarc !== 'none' ? true : auth.dmarc === 'none' ? 'weak' : false;
+  const passed = [spfOk, dkimOk, dmarcOk === true].filter(Boolean).length;
+  const missing = [];
+  if (!spfOk) missing.push('SPF');
+  if (!dkimOk) missing.push('DKIM');
+  if (dmarcOk === false) missing.push('DMARC');
+  return {
+    spf: auth.spf, dkim: auth.dkim, dmarc: auth.dmarc,
+    score: passed, total: 3, missing,
+    authenticated: spfOk && dkimOk && (dmarcOk === true || dmarcOk === 'weak'),
+    records: recommendedDnsRecords(domain, provider),
+  };
 }
 
 export async function senderDiagnostics() {
@@ -517,12 +600,15 @@ export async function senderDiagnostics() {
   if (!domain || base.resendDev || base.localhost) {
     return { ...base, exists: null, verified: null, providerStatus: null, records: [] };
   }
-  const auth = await dnsAuthStatus(domain);
+  const auth = await dnsAuthStatus(domain, config.provider);
   // Brevo : seule compte la confirmation de l'adresse d'expédition, pas le DNS
-  // du domaine — un simple Gmail confirmé suffit à l'envoi, mais SPF et DMARC
-  // restent nécessaires pour la boîte de réception.
+  // du domaine — un simple Gmail confirmé suffit à l'envoi, mais SPF, DKIM et
+  // DMARC restent nécessaires pour la boîte de réception.
   if (config.provider === 'brevo') {
-    return { ...base, ...auth, exists: null, verified: null, providerStatus: null, records: [], brevo: true };
+    return {
+      ...base, ...auth, exists: null, verified: null, providerStatus: null, records: [], brevo: true,
+      deliverability: deliverabilityFrom(domain, config.provider, auth),
+    };
   }
   const cached = domainChecks.get(domain);
   let value;
@@ -574,6 +660,7 @@ export async function senderDiagnostics() {
     records: resend.records ?? [],
     providerChecked: Boolean(resend.checked),
     providerError: resend.error ?? null,
+    deliverability: deliverabilityFrom(domain, config.provider, auth),
   };
 }
 
@@ -589,13 +676,18 @@ export function senderAdvice(sender) {
   if (sender?.relay) return '';
   // SMTP et Brevo acceptent un expéditeur confirmé, mais la boîte de réception exige SPF et DMARC.
   if (['smtp', 'brevo'].includes(String(sender?.provider ?? '')) && domain) {
-    if (sender?.spf === false) {
-      return `Le domaine « ${domain} » ne publie pas d’enregistrement SPF : les messages risquent d’arriver en spam. `
-        + 'Ajoutez dans le DNS l’enregistrement SPF et les enregistrements DKIM indiqués par votre fournisseur d’envoi.';
+    const missing = [];
+    if (sender?.spf === false) missing.push('SPF');
+    if (sender?.dkim === false) missing.push('DKIM');
+    if (sender?.dmarc === false) missing.push('DMARC');
+    if (missing.length) {
+      return `Le domaine « ${domain} » n’est pas authentifié (${missing.join(', ')} manquant${missing.length > 1 ? 's' : ''}) : `
+        + 'les messages risquent d’arriver en spam. Publiez dans le DNS les enregistrements SPF, DKIM et DMARC '
+        + 'indiqués ci-dessous, puis relancez la vérification.';
     }
-    if (sender?.dmarc === false) {
-      return `Le domaine « ${domain} » n’a pas de politique DMARC : ajoutez un enregistrement TXT _dmarc.${domain} `
-        + '(par exemple « v=DMARC1; p=none; rua=mailto:… ») pour améliorer l’arrivée en boîte de réception.';
+    if (sender?.dmarc === 'none') {
+      return `Le domaine « ${domain} » est signé, mais sa politique DMARC est « p=none » : une fois SPF et DKIM stables, `
+        + 'passez à « p=quarantine » pour renforcer l’arrivée en boîte de réception.';
     }
     return '';
   }
