@@ -665,7 +665,7 @@ export function Platform() {
             canToggleMessaging={role === 'owner'}
           />
         )}
-        {activeTab === 'usage' && <MessagingUsageTab canManageQuota={['owner', 'manager'].includes(role)} />}
+        {activeTab === 'usage' && <MessagingUsageTab canManageQuota={['owner', 'manager'].includes(role)} canManageBilling={['owner', 'manager', 'finance'].includes(role)} />}
         {activeTab === 'integrations' && <IntegrationsTab />}
         {activeTab === 'payments' && (
           <PaymentsTab canConfigure={['owner', 'manager'].includes(role)} canWrite={['owner', 'manager', 'finance'].includes(role)} />

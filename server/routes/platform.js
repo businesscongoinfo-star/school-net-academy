@@ -4247,6 +4247,47 @@ router.get('/sms', requirePlatform('manager', 'support', 'finance', 'technique',
 // n'est pas en échec ; les échecs sont comptés séparément. Aucun contenu de
 // message n'est exposé ici.
 const USAGE_ROLES = ['manager', 'support', 'finance', 'technique', 'owner'];
+const BILLING_ROLES = ['owner', 'manager', 'finance'];
+
+/**
+ * Tarification à l'usage des messages, lue dans les réglages.
+ * { enabled, currency, sms, email, perPlan: { [planId]: { sms, email } } }
+ * Les tarifs sont des montants par message (SMS ou e-mail), dans la devise de
+ * la plateforme (FCFA par défaut). Un tarif par offre, s'il existe, prime sur
+ * le tarif par défaut. Tous les montants sont des nombres >= 0.
+ */
+const billingAmount = (value) => {
+  const n = Number(value);
+  return Number.isFinite(n) && n >= 0 ? Math.round(n * 100) / 100 : 0;
+};
+function readMessageBilling() {
+  const stored = getSetting('message_billing', {}) || {};
+  const perPlan = {};
+  if (stored.perPlan && typeof stored.perPlan === 'object') {
+    for (const [planId, rate] of Object.entries(stored.perPlan)) {
+      if (!rate || typeof rate !== 'object') continue;
+      const entry = {};
+      if (rate.sms !== null && rate.sms !== undefined && rate.sms !== '') entry.sms = billingAmount(rate.sms);
+      if (rate.email !== null && rate.email !== undefined && rate.email !== '') entry.email = billingAmount(rate.email);
+      if (Object.keys(entry).length) perPlan[String(planId)] = entry;
+    }
+  }
+  return {
+    enabled: Boolean(stored.enabled),
+    currency: typeof stored.currency === 'string' && stored.currency.trim() ? stored.currency.trim().slice(0, 8) : 'FCFA',
+    sms: billingAmount(stored.sms),
+    email: billingAmount(stored.email),
+    perPlan,
+  };
+}
+/** Tarif applicable à un établissement selon son offre (sinon le tarif par défaut). */
+function rateForPlan(billing, planId) {
+  const override = planId ? billing.perPlan[planId] : null;
+  return {
+    sms: override && override.sms != null ? override.sms : billing.sms,
+    email: override && override.email != null ? override.email : billing.email,
+  };
+}
 
 /**
  * Agrège une table outbox par tenant pour les quatre périodes, plus une plage
@@ -4301,8 +4342,9 @@ router.get('/messaging-usage', requirePlatform(...USAGE_ROLES), asyncHandler(asy
   const smsMap = usageByTenant('sms_outbox', dayKey, monthKey, yearKey, range);
   const emailMap = usageByTenant('email_outbox', dayKey, monthKey, yearKey, range);
 
-  const tenants = all('SELECT id, name, status, message_quota_monthly AS quota FROM tenants');
+  const tenants = all('SELECT id, name, status, plan, message_quota_monthly AS quota FROM tenants');
   const byId = new Map(tenants.map((t) => [t.id, t]));
+  const billing = readMessageBilling();
 
   // Clés présentes dans les files mais sans établissement connu (messages de la
   // plateforme, ou établissement supprimé) : regroupées à part.
@@ -4321,7 +4363,9 @@ router.get('/messaging-usage', requirePlatform(...USAGE_ROLES), asyncHandler(asy
       tenantId: id,
       name: tenant ? tenant.name : null,
       status: tenant ? tenant.status : null,
+      plan: tenant ? tenant.plan ?? null : null,
       quota: tenant && tenant.quota != null ? Number(tenant.quota) : null,
+      rate: rateForPlan(billing, tenant ? tenant.plan : null),
       sms, email,
       totalSent: sms.total + email.total,
     });
@@ -4335,7 +4379,7 @@ router.get('/messaging-usage', requirePlatform(...USAGE_ROLES), asyncHandler(asy
   if (platformSms || platformEmail) {
     const sms = platformSms ?? EMPTY_USAGE;
     const email = platformEmail ?? EMPTY_USAGE;
-    rows.push({ tenantId: null, name: null, status: 'plateforme', quota: null, sms, email, totalSent: sms.total + email.total });
+    rows.push({ tenantId: null, name: null, status: 'plateforme', plan: null, quota: null, rate: rateForPlan(billing, null), sms, email, totalSent: sms.total + email.total });
     totalsSms = sumUsage(totalsSms, sms);
     totalsEmail = sumUsage(totalsEmail, email);
   }
@@ -4348,6 +4392,7 @@ router.get('/messaging-usage', requirePlatform(...USAGE_ROLES), asyncHandler(asy
     range,
     establishments: rows,
     totals: { sms: totalsSms, email: totalsEmail },
+    billing,
   });
 }));
 
@@ -4423,6 +4468,58 @@ router.put('/messaging-usage/:tenantId/quota', requirePlatform('owner', 'manager
   });
   await persistNow();
   res.json({ ok: true, tenantId: tenant.id, quota });
+}));
+
+/**
+ * Tarification à l'usage des messages : lecture.
+ * Renvoie la configuration courante et le catalogue d'offres (id + nom) afin de
+ * proposer un tarif par offre dans l'interface.
+ */
+router.get('/message-billing', requirePlatform(...USAGE_ROLES), asyncHandler(async (req, res) => {
+  const billing = readMessageBilling();
+  const plans = getPlanCatalog().map((plan) => ({ id: plan.id, name: plan.name }));
+  res.json({ billing, plans });
+}));
+
+/**
+ * Tarification à l'usage des messages : écriture (owner/manager/finance).
+ * body: { enabled, currency, sms, email, perPlan: { [planId]: { sms?, email? } } }
+ */
+router.put('/message-billing', requirePlatform(...BILLING_ROLES), asyncHandler(async (req, res) => {
+  const body = req.body || {};
+  const amount = (value, label) => {
+    if (value === null || value === undefined || value === '') return 0;
+    const n = Number(value);
+    if (!Number.isFinite(n) || n < 0 || n > 1_000_000) throw badRequest(`Le tarif « ${label} » doit être un montant positif.`);
+    return Math.round(n * 100) / 100;
+  };
+  const validIds = new Set(getPlanCatalog({ includeArchived: true }).map((plan) => plan.id));
+  const perPlan = {};
+  if (body.perPlan && typeof body.perPlan === 'object') {
+    for (const [planId, rate] of Object.entries(body.perPlan)) {
+      if (!validIds.has(planId) || !rate || typeof rate !== 'object') continue;
+      const entry = {};
+      if (rate.sms !== null && rate.sms !== undefined && rate.sms !== '') entry.sms = amount(rate.sms, `SMS · ${planId}`);
+      if (rate.email !== null && rate.email !== undefined && rate.email !== '') entry.email = amount(rate.email, `e-mail · ${planId}`);
+      if (Object.keys(entry).length) perPlan[planId] = entry;
+    }
+  }
+  const next = {
+    enabled: Boolean(body.enabled),
+    currency: typeof body.currency === 'string' && body.currency.trim() ? body.currency.trim().slice(0, 8) : 'FCFA',
+    sms: amount(body.sms, 'SMS'),
+    email: amount(body.email, 'e-mail'),
+    perPlan,
+  };
+  const before = readMessageBilling();
+  setSetting('message_billing', next);
+  recordAudit({
+    req, action: 'facturation.messages', entity: 'reglage', entityId: 'message_billing',
+    before: { enabled: before.enabled, sms: before.sms, email: before.email, currency: before.currency },
+    after: { enabled: next.enabled, sms: next.sms, email: next.email, currency: next.currency },
+  });
+  await persistNow();
+  res.json({ ok: true, billing: readMessageBilling() });
 }));
 
 /** Masque un destinataire (téléphone ou e-mail) pour l'historique. */
