@@ -3,7 +3,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { useMutation, useQuery } from '@tanstack/react-query';
 import {
-  ArrowLeft, ArrowRight, BookOpen, Building2, CalendarDays, Camera, Check, CheckCircle2,
+  ArrowLeft, ArrowRight, Building2, CalendarDays, Camera, Check, CheckCircle2,
   ClipboardList, CreditCard, FileText, GraduationCap, Image as ImageIcon, Mail, MapPin, Paperclip,
   Search, School, Send, ShieldCheck, Smartphone, Users, Wallet, X, Menu,
 } from 'lucide-react';
@@ -56,11 +56,6 @@ type DirectoryPayload = {
   open: number;
 };
 
-/** Une école toute neuve n’affiche pas « 0 élèves » : on reste discret. */
-function hasCounts(school: { counts: { students: number; classes: number; teachers: number } }) {
-  const { students, classes, teachers } = school.counts;
-  return students + classes + teachers > 0;
-}
 
 function Shell({ children, offlineScope }: { children: React.ReactNode; offlineScope?: string | null }) {
   const __snaLanguage = useLanguageForStaticUI();
@@ -234,15 +229,6 @@ export function Directory() {
                       city: school.city ? ` — ${school.city}` : '',
                     })}
                 </p>
-                {hasCounts(school) ? (
-                  <div className="pub-stats">
-                    <span><Users size={14} /> {formatNumber(school.counts.students)}{<StaticText source={" élèves"} />}</span>
-                    <span><BookOpen size={14} /> {formatNumber(school.counts.classes)}{<StaticText source={" classes"} />}</span>
-                    <span>{formatNumber(school.counts.teachers)}{<StaticText source={" enseignants"} />}</span>
-                  </div>
-                ) : (
-                  <p className="pub-stats-empty">{<StaticText source={"Effectifs non encore publiés par l’établissement."} />}</p>
-                )}
                 <div className="pub-card-actions">
                   <Link to={`/ecoles/${school.id}`} className={school.admissionsOpen ? 'btn btn-primary' : 'btn btn-secondary'}>
                     {__snaT(school.admissionsOpen ? 'Inscrire mon enfant' : 'Voir la fiche')} <ArrowRight size={15} />
@@ -792,13 +778,6 @@ export function SchoolProfile() {
                 'Établissement utilisant School Net Academy pour la scolarité, les paiements et la communication avec les familles{city}.',
                 { city: school.city ? ` (${school.city})` : '' })}
             </p>
-            {hasCounts(school) && (
-              <div className="pub-stats">
-                <span><Users size={14} /> {formatNumber(school.counts.students)}{<StaticText source={" élèves"} />}</span>
-                <span><BookOpen size={14} /> {formatNumber(school.counts.classes)}{<StaticText source={" classes"} />}</span>
-                <span>{formatNumber(school.counts.teachers)}{<StaticText source={" enseignants"} />}</span>
-              </div>
-            )}
           </div>
           <aside className="pub-contact">
             <strong>{<StaticText source={"Contacter l’établissement"} />}</strong>
