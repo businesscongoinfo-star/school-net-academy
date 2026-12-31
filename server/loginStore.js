@@ -70,9 +70,16 @@ export async function clearLoginFailures(key) {
  * empêcher une connexion (ni la révéler à l'utilisateur).
  */
 export async function writeLoginJournal({ user, email, ip, userAgent, status, method }) {
+  const userId = user?.id ?? null;
+  // Le journal se lit toujours par compte (readLoginJournal filtre sur user_id,
+  // colonne obligatoire). Une tentative sans compte connu — e-mail inconnu ou
+  // compte déjà supprimé — n'a aucun destinataire : on ne tente pas de
+  // l'enregistrer, ce qui évitait une insertion vouée à échouer et un
+  // avertissement trompeur « NOT NULL constraint failed: login_events.user_id ».
+  if (!userId) return;
   const row = {
     id: uid('lg'),
-    user_id: user?.id ?? null,
+    user_id: userId,
     email: user?.email ?? email ?? null,
     method,
     ip: ip || null,
