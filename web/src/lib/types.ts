@@ -576,7 +576,7 @@ export interface Program {
   degree: Degree;
   durationYears: number;
   totalCredits: number;
-  tuitionFee: number;
+  tuitionFee: number | null;
   status: 'ouverte' | 'fermee' | 'brouillon';
   description?: string | null;
   studentCount: number;
