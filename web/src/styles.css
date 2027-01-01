@@ -7452,10 +7452,16 @@ kbd {
 .nx-services { margin-top: 36px; }
 .nx-services h2 { text-align: center; font-size: 1.25rem; margin-bottom: 14px; }
 .nx-services-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px; }
-.nx-service { background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 14px; padding: 16px; color: #1d4390; }
-.nx-service h3 { color: #0f172a; font-size: 1rem; margin: 8px 0 4px; }
-.nx-service p { margin: 0; }
+.nx-service { background: #f8fafc; border: 1px solid #e2e8f0; border-left: 3px solid #1d4390; border-radius: 12px; padding: 16px; color: #1d4390; }
+.nx-service-head { display: flex; align-items: center; gap: 8px; }
+.nx-service h3 { color: #0f172a; font-size: 1rem; margin: 0; }
+.nx-service p { margin: 6px 0 0; }
 .nx-help { text-align: center; margin-top: 16px; }
+.nx-official { display: flex; align-items: center; justify-content: center; gap: 6px; margin-top: 10px; text-align: center; color: #1d4390; font-weight: 600; font-size: 0.82rem; }
+.nx-empty { display: grid; justify-items: center; text-align: center; gap: 4px; }
+.nx-empty-icon { display: grid; place-items: center; width: 52px; height: 52px; border-radius: 50%; background: #eef2fb; color: #1d4390; margin-bottom: 6px; }
+.nx-empty h2 { margin: 0; font-size: 1.15rem; color: #0f172a; }
+.nx-empty p { margin: 0; max-width: 420px; }
 
 /* Espace élève : résultats d'examens */
 .nx-student { display: grid; gap: 16px; }
