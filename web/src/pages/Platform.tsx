@@ -55,7 +55,7 @@ import RELAY_SCRIPT from '../../../apps-script/SchoolNetMailRelay.gs?raw';
 type ReviewPreview = { id: string; authorName: string; schoolName: string | null; message: string; submittedAt: string; flags: string[] };
 
 type TabId = 'overview' | 'tenants' | 'modules' | 'health' | 'views' | 'preview' | 'support' | 'audit'
-  | 'staff' | 'subscriptions' | 'newsletter' | 'sms' | 'integrations' | 'content' | 'payments' | 'ministries' | 'bulletins' | 'examens' | 'usage';
+  | 'staff' | 'subscriptions' | 'newsletter' | 'sms' | 'integrations' | 'content' | 'payments' | 'ministries' | 'bulletins' | 'examens' | 'usage' | 'messagerie';
 
 const TABS: { id: TabId; label: string; icon: typeof Building2 }[] = [
   { id: 'overview', label: "Vue d'ensemble", icon: TrendingUp },
@@ -67,6 +67,7 @@ const TABS: { id: TabId; label: string; icon: typeof Building2 }[] = [
   { id: 'support', label: 'Support', icon: Headphones },
   { id: 'audit', label: 'Journal d’audit', icon: History },
   { id: 'staff', label: 'Équipe plateforme', icon: Users },
+  { id: 'messagerie', label: 'Messagerie interne', icon: Send },
   { id: 'ministries', label: 'Ministères par pays', icon: Landmark },
   { id: 'bulletins', label: 'Bulletins par pays', icon: Landmark },
   { id: 'examens', label: 'Examens nationaux', icon: Landmark },
@@ -80,16 +81,16 @@ const TABS: { id: TabId; label: string; icon: typeof Building2 }[] = [
 ];
 
 const ROLE_CAPS: Record<PlatformRole, TabId[]> = {
-  owner: ['overview', 'tenants', 'modules', 'health', 'views', 'preview', 'support', 'audit', 'staff', 'ministries', 'bulletins', 'examens', 'subscriptions', 'newsletter', 'sms', 'usage', 'integrations', 'content', 'payments'],
-  manager: ['overview', 'tenants', 'modules', 'health', 'support', 'audit', 'staff', 'ministries', 'bulletins', 'examens', 'subscriptions', 'newsletter', 'sms', 'usage', 'integrations', 'content', 'payments'],
-  support: ['overview', 'tenants', 'health', 'support', 'staff', 'ministries', 'bulletins', 'sms', 'usage'],
-  finance: ['overview', 'tenants', 'support', 'subscriptions', 'sms', 'usage', 'payments'],
-  marketing: ['overview', 'newsletter', 'content'],
-  closer: ['overview', 'tenants'],
-  technique: ['overview', 'tenants', 'modules', 'health', 'support', 'audit', 'sms', 'usage', 'integrations'],
-  conformite: ['overview', 'tenants', 'audit', 'examens'],
-  relation_client: ['overview', 'tenants', 'support'],
-  centre_correction: ['overview', 'examens'],
+  owner: ['overview', 'messagerie', 'tenants', 'modules', 'health', 'views', 'preview', 'support', 'audit', 'staff', 'ministries', 'bulletins', 'examens', 'subscriptions', 'newsletter', 'sms', 'usage', 'integrations', 'content', 'payments'],
+  manager: ['overview', 'messagerie', 'tenants', 'modules', 'health', 'support', 'audit', 'staff', 'ministries', 'bulletins', 'examens', 'subscriptions', 'newsletter', 'sms', 'usage', 'integrations', 'content', 'payments'],
+  support: ['overview', 'messagerie', 'tenants', 'health', 'support', 'staff', 'ministries', 'bulletins', 'sms', 'usage'],
+  finance: ['overview', 'messagerie', 'tenants', 'support', 'subscriptions', 'sms', 'usage', 'payments'],
+  marketing: ['overview', 'messagerie', 'newsletter', 'content'],
+  closer: ['overview', 'messagerie', 'tenants'],
+  technique: ['overview', 'messagerie', 'tenants', 'modules', 'health', 'support', 'audit', 'sms', 'usage', 'integrations'],
+  conformite: ['overview', 'messagerie', 'tenants', 'audit', 'examens'],
+  relation_client: ['overview', 'messagerie', 'tenants', 'support'],
+  centre_correction: ['overview', 'messagerie', 'examens'],
 };
 
 export const PLATFORM_ROLE_LABEL: Record<PlatformRole, string> = {
@@ -265,6 +266,10 @@ const TAB_META: Record<TabId, {
   staff: {
     label: 'Équipe plateforme', title: 'Équipe plateforme', group: 'systeme', icon: Users,
     subtitle: 'Agents, rôles et périmètres d’accès à la super administration.',
+  },
+  messagerie: {
+    label: 'Messagerie interne', title: 'Messagerie interne de l’équipe', group: 'systeme', icon: Send,
+    subtitle: 'Canal partagé entre les agents de la super administration. Réservé à l’équipe plateforme.',
   },
   ministries: {
     label: 'Ministères par pays', title: 'Ministères par pays', group: 'systeme', icon: Landmark,
@@ -652,6 +657,7 @@ export function Platform() {
         {activeTab === 'support' && <SupportTab canWrite={['manager', 'owner', 'support', 'finance'].includes(role)} />}
         {activeTab === 'audit' && <AuditTab />}
         {activeTab === 'staff' && <StaffTab canWrite={['manager', 'owner'].includes(role)} isOwner={role === 'owner'} onChanged={invalidate} />}
+        {activeTab === 'messagerie' && <TeamChatTab />}
         {activeTab === 'subscriptions' && <SubscriptionsTab onChanged={invalidate} canArchive={role === 'owner'} canManagePlans={['owner', 'manager', 'finance'].includes(role)} canEditCustomPlans={role === 'owner'} canEdit={role === 'owner'} canRunAutomation={['owner', 'manager'].includes(role)} />}
         {activeTab === 'newsletter' && (
           <NewsletterTab
@@ -2844,6 +2850,67 @@ function StaffEditDialog({ member, saving, onClose, onSave }: {
       <p className="tiny muted">{__snaT('Le changement d’adresse e-mail prend effet à la prochaine connexion.')}</p>
     </Modal>
   );
+}
+
+type TeamMessage = {
+  id: string; authorId: string; authorName: string; authorRole: string | null;
+  authorRoleLabel: string | null; body: string; createdAt: string; mine: boolean;
+};
+
+/** Messagerie interne : canal partagé entre agents de la super administration. */
+function TeamChatTab() {
+  const language = useLanguage();
+  const t = (value: string) => translate(language, value);
+  const { error: toastError } = useToast();
+  const queryClient = useQueryClient();
+  const [body, setBody] = useState('');
+  const endRef = useRef<HTMLDivElement | null>(null);
+
+  const chat = useQuery({
+    queryKey: ['platform', 'team-chat'],
+    queryFn: () => get<{ messages: TeamMessage[] }>('/platform/team-chat'),
+    refetchInterval: 20_000,
+  });
+  const messages = chat.data?.messages ?? [];
+
+  useEffect(() => { endRef.current?.scrollIntoView({ block: 'end' }); }, [messages.length]);
+
+  const send = useMutation({
+    mutationFn: (text: string) => post<{ message: TeamMessage }>('/platform/team-chat', { body: text }),
+    onSuccess: () => { setBody(''); queryClient.invalidateQueries({ queryKey: ['platform', 'team-chat'] }); },
+    onError: (err) => toastError('Envoi impossible', err instanceof ApiError ? err.message : 'Veuillez réessayer.'),
+  });
+
+  const submit = (event: FormEvent) => {
+    event.preventDefault();
+    const text = body.trim();
+    if (text) send.mutate(text);
+  };
+
+  return <Card className="card-pad">
+    <div className="plat-chat">
+      <div className="plat-chat-feed">
+        {chat.isLoading
+          ? <p className="muted">{t('Chargement des messages…')}</p>
+          : messages.length === 0
+            ? <EmptyState icon={MessageSquare} title={<StaticText source={'Aucun message'} />} description={t('Démarrez la conversation avec votre équipe.')} />
+            : messages.map((message) => (
+              <div key={message.id} className={`plat-chat-msg${message.mine ? ' is-mine' : ''}`}>
+                <div className="plat-chat-bubble">
+                  {!message.mine && <div className="plat-chat-author">{message.authorName}{message.authorRoleLabel ? ` · ${translate(language, message.authorRoleLabel)}` : ''}</div>}
+                  <p>{message.body}</p>
+                  <time className="plat-chat-time">{formatDateTime(message.createdAt)}</time>
+                </div>
+              </div>
+            ))}
+        <div ref={endRef} />
+      </div>
+      <form className="plat-chat-compose" onSubmit={submit}>
+        <Textarea rows={2} maxLength={4000} value={body} placeholder={t('Écrire à l’équipe…')} onChange={(event) => setBody(event.target.value)} />
+        <Button type="submit" disabled={send.isPending || !body.trim()}>{t('Envoyer')}</Button>
+      </form>
+    </div>
+  </Card>;
 }
 
 function StaffTab({ canWrite, isOwner, onChanged }: { canWrite: boolean; isOwner: boolean; onChanged: () => void }) {

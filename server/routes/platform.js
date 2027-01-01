@@ -5038,4 +5038,42 @@ router.get('/audit', requirePlatform('manager', 'support', 'technique', 'owner',
 
 
 export { ensurePlatformSeed };
+/* ---------------------- Messagerie interne de l'équipe --------------------- */
+
+/** Canal partagé entre agents de la super-administration (tous rôles plateforme). */
+router.get('/team-chat', requirePlatform(), asyncHandler(async (req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
+  const rows = all(
+    `SELECT id, author_id AS authorId, author_name AS authorName, author_role AS authorRole, body, created_at AS createdAt
+       FROM platform_messages ORDER BY created_at DESC, rowid DESC LIMIT 200`,
+  );
+  rows.reverse();
+  res.json({
+    messages: rows.map((row) => ({
+      ...row,
+      authorRoleLabel: PLATFORM_ROLES[row.authorRole]?.label ?? null,
+      mine: row.authorId === req.user.id,
+    })),
+    me: { id: req.user.id, name: req.user.name },
+  });
+}));
+
+router.post('/team-chat', requirePlatform(), asyncHandler(async (req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
+  const data = parseBody(z.object({ body: z.string().trim().min(1, 'Message vide.').max(4000) }).strict(), req.body);
+  const id = uid('pmsg');
+  const timestamp = now();
+  const role = req.user.platformRole ?? req.user.platform_role ?? null;
+  const name = req.user.name ?? 'Agent';
+  run(`INSERT INTO platform_messages (id, author_id, author_name, author_role, body, created_at)
+       VALUES (?, ?, ?, ?, ?, ?)`, id, req.user.id, name, role, data.body, timestamp);
+  res.status(201).json({
+    message: {
+      id, authorId: req.user.id, authorName: name, authorRole: role,
+      authorRoleLabel: PLATFORM_ROLES[role]?.label ?? null,
+      body: data.body, createdAt: timestamp, mine: true,
+    },
+  });
+}));
+
 export default router;

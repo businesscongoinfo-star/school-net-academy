@@ -4,6 +4,13 @@ import type { UiTranslation } from './ui-translations';
 const same = (value: string): UiTranslation => [value, value, value, value];
 
 export const PLATFORM_ADMIN_TRANSLATIONS: Record<string, UiTranslation> = {
+  // Messagerie interne de l'équipe plateforme (super administration)
+  "Messagerie interne": ["Internal messaging", "Ujumbe wa ndani", "المراسلة الداخلية", "Mensagens internas"],
+  "Messagerie interne de l’équipe": ["Team internal messaging", "Ujumbe wa ndani wa timu", "المراسلة الداخلية للفريق", "Mensagens internas da equipa"],
+  "Canal partagé entre les agents de la super administration. Réservé à l’équipe plateforme.": ["Shared channel between super administration agents. Restricted to the platform team.", "Njia ya pamoja kati ya maajenti wa usimamizi mkuu. Imetengwa kwa timu ya jukwaa.", "قناة مشتركة بين وكلاء الإدارة العليا. مخصصة لفريق المنصة.", "Canal partilhado entre os agentes da super administração. Reservado à equipa da plataforma."],
+  "Chargement des messages…": ["Loading messages…", "Inapakia ujumbe…", "جارٍ تحميل الرسائل…", "A carregar mensagens…"],
+  "Démarrez la conversation avec votre équipe.": ["Start the conversation with your team.", "Anzisha mazungumzo na timu yako.", "ابدأ المحادثة مع فريقك.", "Inicie a conversa com a sua equipa."],
+  "Écrire à l’équipe…": ["Write to the team…", "Andika kwa timu…", "اكتب إلى الفريق…", "Escrever à equipa…"],
   // Vidéo publique — bouton « Regarder la vidéo » (lien externe).
   "Lien « Regarder la vidéo » (YouTube, TikTok…)": ["“Watch the video” link (YouTube, TikTok…)", "Kiungo cha « Tazama video » (YouTube, TikTok…)", "رابط « مشاهدة الفيديو » (YouTube، TikTok…)", "Link « Ver o vídeo » (YouTube, TikTok…)"],
   "Facultatif. Renseigné, un bouton « Regarder la vidéo » bien visible sur l’accueil redirige le visiteur vers cette vidéo (nouvel onglet). Laissez vide pour utiliser le lecteur intégré ci-dessus.": ["Optional. When set, a prominent “Watch the video” button on the home page redirects the visitor to this video (new tab). Leave empty to use the built-in player above.", "Si lazima. Ikijazwa, kitufe « Tazama video » kinachoonekana vizuri kwenye ukurasa wa nyumbani humwelekeza mgeni kwenye video hii (kichupo kipya). Acha wazi ili kutumia kicheza kilichojengwa hapo juu.", "اختياري. عند تعبئته، يوجّه زر « مشاهدة الفيديو » الظاهر في الصفحة الرئيسية الزائر إلى هذا الفيديو (علامة تبويب جديدة). اتركه فارغًا لاستخدام المشغّل المدمج أعلاه.", "Opcional. Quando preenchido, um botão « Ver o vídeo » bem visível na página inicial redireciona o visitante para este vídeo (novo separador). Deixe vazio para usar o leitor integrado acima."],
