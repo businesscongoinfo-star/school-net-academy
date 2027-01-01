@@ -502,6 +502,8 @@ export interface StudentDetail {
   payments: Payment[];
   grades: Grade[];
   averages: { term: string; average: number | null; subjects: { subject: string; average: number; count: number; coefficient: number }[] }[];
+  /** Accès financier et dérogation en cours (finance/direction/pointage). */
+  feeAccess?: StudentFeeAccess | null;
 }
 
 export interface StudentHistoryDocument {

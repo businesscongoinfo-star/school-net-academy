@@ -65,7 +65,7 @@ function ensureStaff(req) {
   if (!['admin', 'teacher', 'staff'].includes(req.user.role)) throw forbidden();
 }
 
-function canManageAccessOverride(user) {
+export function canManageAccessOverride(user) {
   return user?.role === 'admin'
     || userHasStaffPermission(user, 'finance.manage')
     || userHasStaffPermission(user, 'attendance.access_override');
@@ -81,7 +81,7 @@ function requireAccessOverridePermission(user) {
   }
 }
 
-function financialAccessFor(studentId, schoolId, user) {
+export function financialAccessFor(studentId, schoolId, user) {
   const access = studentFeeAccess(db, {
     studentId, schoolId, today: schoolLocalDate(schoolId),
   });

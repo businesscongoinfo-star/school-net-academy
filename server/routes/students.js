@@ -6,7 +6,7 @@ import { randomBytes, randomInt } from 'node:crypto';
 import { hashPassword, revokeAllSessions } from '../auth.js';
 import { issueAccessLink, deliverAccessLink } from '../access-links.js';
 import { parseBody, asyncHandler, notFound, conflict, parentScope, schoolScope, schoolIdOf, termNow, forbidden, badRequest } from '../helpers.js';
-import { cardForStudent, issueCard } from './cards.js';
+import { cardForStudent, issueCard, canManageAccessOverride, financialAccessFor } from './cards.js';
 import { accessState, notifyGuardian } from '../platform.js';
 import { notifyStudent } from '../notify.js';
 import { recordAudit } from '../audit.js';
@@ -612,6 +612,12 @@ router.get('/:id', asyncHandler(async (req, res) => {
     })
     : undefined;
 
+  // Accès financier et dérogation : visibles par la finance/direction et le rôle de pointage habilité.
+  const canOverrideAccess = canManageAccessOverride(req.user);
+  const feeAccess = (canOverrideAccess || permissions.canViewFinance) && student.school_id
+    ? financialAccessFor(student.id, student.school_id, req.user)
+    : null;
+
   res.json({
     student: redactStudent(req.user, {
       ...student,
@@ -622,7 +628,8 @@ router.get('/:id', asyncHandler(async (req, res) => {
     payments,
     grades,
     averages,
-    permissions,
+    permissions: { ...permissions, canOverrideAccess },
+    feeAccess,
     ...(childAccess ? { childAccess } : {}),
   });
 }));
