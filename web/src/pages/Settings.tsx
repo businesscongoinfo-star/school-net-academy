@@ -188,8 +188,13 @@ export function Settings({ platformContext = false }: { platformContext?: boolea
           </div>
         </Card>
 
-        {section === 'donnees' && isSchoolAdmin && <ContinuityCard />}
-        {section === 'donnees' && isSchoolAdmin && <DataPanel />}
+        {/* Un seul élément par section : la grille n'a que deux colonnes (menu, contenu). */}
+        {section === 'donnees' && isSchoolAdmin && (
+          <div className="stack gap-16">
+            <ContinuityCard />
+            <DataPanel />
+          </div>
+        )}
 
         {section === 'profil' && (
           <Card>
@@ -977,7 +982,7 @@ function DataPanel() {
         </div>
         <Button variant="ghost" icon={status.isFetching ? Loader2 : Database} onClick={() => status.refetch()}>{<StaticText source={"Actualiser"} />}</Button>
       </div>
-      <div className="card-body stack">
+      <div className="card-body stack gap-16">
         <div className="callout">
           <HardDriveDownload size={16} />
           <div>
