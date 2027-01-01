@@ -91,17 +91,20 @@ export function MinistryPortal() {
 
   return (
     <div className="ministry-shell stack gap-16">
-      <header className="row gap-12 wrap" style={{ alignItems: 'center', justifyContent: 'space-between' }}>
-        <div>
-          <div className="tiny muted"><StaticText source={"Espace ministère"} /></div>
-          <h1 style={{ margin: 0 }}>{me.data?.ministry.name ?? '…'}</h1>
-          <div className="small muted">
-            {me.data?.ministry.countryName}
-            {me.data?.membership.unitName ? ` · ${me.data.membership.unitName}` : ''}
-            {' · '}{user?.name}
+      <header className="ministry-gov-header">
+        <div className="ministry-gov-brand">
+          <span className="ministry-emblem" aria-hidden="true"><Landmark size={24} /></span>
+          <div className="ministry-gov-titles">
+            <p className="ministry-gov-eyebrow">
+              {me.data?.ministry.countryName ?? '…'}<span aria-hidden="true"> · </span><StaticText source={"Espace officiel"} />
+            </p>
+            <h1>{me.data?.ministry.name ?? '…'}</h1>
+            <p className="ministry-gov-sub">
+              {me.data?.membership.unitName ? `${me.data.membership.unitName} · ` : ''}{user?.name}
+            </p>
           </div>
         </div>
-        <Button variant="ghost" icon={LogOut} onClick={() => { void logout(); }}>
+        <Button variant="ghost" icon={LogOut} className="ministry-gov-logout" onClick={() => { void logout(); }}>
           <StaticText source={"Déconnexion"} />
         </Button>
       </header>
@@ -110,7 +113,7 @@ export function MinistryPortal() {
         <Card className="card-pad"><p className="small"><StaticText source={"Cet espace est suspendu : la lecture reste possible, aucune action n’est enregistrée."} /></p></Card>
       )}
 
-      <nav className="row gap-8 wrap" aria-label={__snaT('Sections')}>
+      <nav className="ministry-tabs row gap-8 wrap" aria-label={__snaT('Sections')}>
         {([
           ['dashboard', 'Tableau de bord', LayoutDashboard],
           ['dossiers', 'Dossiers et élèves', GraduationCap],

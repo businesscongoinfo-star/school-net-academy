@@ -2051,6 +2051,7 @@ export const PLATFORM_ADMIN_TRANSLATIONS: Record<string, UiTranslation> = {
   "Déconnexion": ["Sign out", "Toka", "تسجيل الخروج", "Terminar sessão"],
   "Enregistrer le contrôle": ["Save check", "Hifadhi ukaguzi", "حفظ التحقق", "Guardar controlo"],
   "Espace ministère": ["Ministry space", "Nafasi ya wizara", "مساحة الوزارة", "Espaço ministerial"],
+  "Espace officiel": ["Official area", "Eneo rasmi", "مساحة رسمية", "Espaço oficial"],
   "Espace ministère indisponible": ["Ministry space unavailable", "Nafasi ya wizara haipatikani", "مساحة الوزارة غير متاحة", "Espaço ministerial indisponível"],
   "Les établissements validés de votre périmètre apparaîtront ici.": ["Validated schools in your scope will appear here.", "Shule zilizothibitishwa katika upeo wako zitaonekana hapa.", "ستظهر هنا المدارس المعتمدة ضمن نطاقك.", "Os estabelecimentos validados do seu âmbito aparecerão aqui."],
   "Nom du ministère": ["Ministry name", "Jina la wizara", "اسم الوزارة", "Nome do ministério"],
