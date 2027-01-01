@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { GraduationCap } from 'lucide-react';
 import { Link, Navigate, useSearchParams } from 'react-router-dom';
 import { useAuth } from '../lib/auth';
 import { get, post } from '../lib/api';
@@ -34,8 +35,8 @@ type StudentThread = { id: string; subject: string; status: 'ouvert' | 'ferme'; 
 type StudentMessage = { id: string | null; body: string; authorName: string | null; authorRole: string; mine: boolean; createdAt: string };
 type ThreadDetail = { thread: StudentThread; messages: StudentMessage[]; canReply: boolean };
 const shell: React.CSSProperties = { maxWidth: 1040, margin: '0 auto', padding: '24px 18px 64px' };
-const panel: React.CSSProperties = { background: 'white', border: '1px solid #e4e6ea', borderRadius: 16, padding: 20, marginTop: 16 };
-const navButton: React.CSSProperties = { border: '1px solid #dcdfe6', borderRadius: 10, padding: '10px 14px', background: 'white', color: '#252d40', fontWeight: 600, cursor: 'pointer' };
+const panel: React.CSSProperties = { background: 'white', border: '1px solid #e6e9ef', borderRadius: 14, padding: 16, marginTop: 16 };
+const navButton: React.CSSProperties = { border: '1px solid #dce3ee', borderRadius: 12, padding: '10px 14px', background: 'white', color: '#252d40', fontWeight: 600, cursor: 'pointer' };
 const LESSON_KIND_LABEL: Record<string, string> = {
   chapitre: 'Chapitre', lecon: 'Leçon', exercice: 'Exercice', quiz: 'Quiz', ressource: 'Ressource', live: 'Cours en direct',
 };
@@ -185,21 +186,22 @@ export function StudentPortal() {
     ...(data?.dictionaryAvailable ? [['dictionnaire', 'Dictionnaire']] : []),
     ...(!isSchoolChild ? [['boutique', 'Boutique']] : []), ['messages', 'Messages'], ['annonces', 'Annonces'],
   ];
-  return <main style={shell} dir={language === 'ar' ? 'rtl' : 'ltr'}>
-    <header style={{ display: 'flex', justifyContent: 'space-between', gap: 16, flexWrap: 'wrap', alignItems: 'center' }}>
-      <div><strong>{<StaticText source={"School Net Academy"} />}</strong><p className="muted">{isSchoolChild ? t('Espace individuel de l’élève') : t('Espace étudiant universitaire')}{data?.student.schoolName ? ` · ${data.student.schoolName}` : ''}</p></div>
-      <button className="btn btn-secondary" onClick={() => void logout()}>{t('Se déconnecter')}</button>
+  return <main className="student-portal" style={shell} dir={language === 'ar' ? 'rtl' : 'ltr'}>
+    <header className="sp-header">
+      <div className="sp-brand">
+        <span className="sp-emblem" aria-hidden="true"><GraduationCap size={24} strokeWidth={2.2} /></span>
+        <div><strong>{<StaticText source={"School Net Academy"} />}</strong><p>{isSchoolChild ? t('Espace individuel de l’élève') : t('Espace étudiant universitaire')}{data?.student.schoolName ? ` · ${data.student.schoolName}` : ''}</p></div>
+      </div>
+      <button type="button" className="sp-logout" onClick={() => void logout()}>{t('Se déconnecter')}</button>
     </header>
-    <nav aria-label={t('Navigation de l’espace étudiant')} style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginTop: 18 }}>
-      {tabs.map(([key, label]) => <button key={key} type="button" onClick={() => setPage(key)} style={{ ...navButton, background: section === key ? '#eaeef6' : 'white', borderColor: section === key ? '#7b8cb3' : '#dcdfe6' }}>{t(label)}</button>)}
+    <nav className="sp-tabs" aria-label={t('Navigation de l’espace étudiant')}>
+      {tabs.map(([key, label]) => <button key={key} type="button" className={`sp-tab${section === key ? ' is-active' : ''}`} aria-current={section === key ? 'page' : undefined} onClick={() => setPage(key)}>{t(label)}</button>)}
     </nav>
     {error && <p role="alert">{t(error)}</p>}
     {!data && !error && <p>{t('Chargement de votre espace…')}</p>}
     {data && (!data.financialAccess.allowed || data.financialAccess.status === 'derogation') && <section
       role={data.financialAccess.allowed ? 'status' : 'alert'}
-      style={{ ...panel, ...(data.financialAccess.allowed
-        ? { borderColor: '#aad8bd', background: '#f3faf6' }
-        : { borderColor: '#e7aaa3', background: '#fff7f5' }) }}>
+      className={`sp-banner ${data.financialAccess.allowed ? 'is-ok' : 'is-alert'}`}>
       <h2>{data.financialAccess.allowed ? t('Dérogation temporaire active') : t('Accès suspendu : frais impayés')}</h2>
       <p>{data.financialAccess.allowed
         ? t('Votre établissement a autorisé temporairement l’accès malgré les frais impayés. La dérogation est valable jusqu’au {date}.', {
@@ -217,22 +219,22 @@ export function StudentPortal() {
     </section>}
     {data && <>
       {section === 'accueil' && <>
-        <section style={{ ...panel, background: 'linear-gradient(120deg,#eaeef6,#f7fbf9)' }}>
-          <p className="muted">{t('Votre tableau de bord quotidien')}</p><h1>{t('Bonjour {name}', { name: data.student.firstName })}</h1>
+        <section className="sp-hero">
+          <p className="sp-hero-eyebrow">{t('Votre tableau de bord quotidien')}</p><h1>{t('Bonjour {name}', { name: data.student.firstName })}</h1>
           <p>{isSchoolChild
             ? t('Consultez vos cours, vos informations scolaires, vos documents et les annonces de votre établissement.')
             : t('Vos cours, documents, échanges et annonces universitaires sont réunis ici.')}</p>
-          <p><strong>{t('Matricule')} : {data.student.matricule}</strong> · {isSchoolChild
+          <p className="sp-hero-meta"><strong>{t('Matricule')} : {data.student.matricule}</strong> · {isSchoolChild
             ? (data.student.className ? t(data.student.className) : t('Classe non renseignée'))
             : (data.student.level ? t(data.student.level) : t('Niveau non renseigné'))}</p>
         </section>
-        <div className="grid grid-3" style={{ marginTop: 16 }}>
-          <button type="button" onClick={() => setPage('cours')} style={panel}><strong>{data.courses.length}</strong><div>{t('Cours publiés pour votre niveau')}</div></button>
-          <button type="button" onClick={() => setPage('documents')} style={panel}><strong>{data.documents.length}</strong><div>{t('Documents personnels')}</div></button>
-          {nationalCount > 0 && <button type="button" onClick={() => setPage('resultats')} style={panel}><strong>{nationalCount}</strong><div>{t('Résultats d’examens disponibles')}</div></button>}
-          <button type="button" onClick={() => setPage('annonces')} style={panel}><strong>{data.announcements.length}</strong><div>{t('Annonces récentes')}</div></button>
+        <div className="sp-stats">
+          <button type="button" className="sp-stat" onClick={() => setPage('cours')}><strong>{data.courses.length}</strong><div>{t('Cours publiés pour votre niveau')}</div></button>
+          <button type="button" className="sp-stat" onClick={() => setPage('documents')}><strong>{data.documents.length}</strong><div>{t('Documents personnels')}</div></button>
+          {nationalCount > 0 && <button type="button" className="sp-stat" onClick={() => setPage('resultats')}><strong>{nationalCount}</strong><div>{t('Résultats d’examens disponibles')}</div></button>}
+          <button type="button" className="sp-stat" onClick={() => setPage('annonces')}><strong>{data.announcements.length}</strong><div>{t('Annonces récentes')}</div></button>
         </div>
-        <section style={panel}><h2>{t('Emploi du temps · {day}', { day: t(data.today) })}</h2>
+        <section className="sp-card"><h2>{t('Emploi du temps · {day}', { day: t(data.today) })}</h2>
           {data.todaySchedule.map((item) => <article key={item.id} style={{ borderTop: '1px solid #e4e6ea', paddingTop: 12, marginTop: 12 }}>
             <strong>{item.startTime}–{item.endTime} · {item.title}</strong><p>{t(item.kind)}{item.room ? ` · ${t('Salle {room}', { room: item.room })}` : ''}{item.programName ? ` · ${t(item.programName)}` : ''}{item.className ? ` · ${t(item.className)}` : ''}</p>
           </article>)}
@@ -243,7 +245,7 @@ export function StudentPortal() {
           <button type="button" className="btn btn-secondary" onClick={() => setPage('messages')}>{t('Contacter mon établissement')}</button>
         </section>
       </>}
-      {section === 'cours' && <section style={panel}><h1>{t('Mes cours et ressources')}</h1>
+      {section === 'cours' && <section className="sp-card"><h1>{t('Mes cours et ressources')}</h1>
         {!data.courses.length && <p>{t('Aucun cours publié pour votre niveau pour le moment.')}</p>}
         {data.courses.map((course) => <article key={course.id} style={{ borderTop: '1px solid #e4e6ea', padding: '16px 0' }}>
           {course.coverUrl && <img src={course.coverUrl} alt="" loading="lazy" style={{ display: 'block', width: '100%', maxWidth: 360, aspectRatio: '16 / 9', objectFit: 'cover', borderRadius: 12, marginBottom: 12 }} />}
@@ -283,16 +285,16 @@ export function StudentPortal() {
       </section>}
       {section === 'resultats' && (nationalResults && nationalCount > 0
         ? <NationalResultsPanel data={nationalResults} offsetMs={nationalOffset} onRefresh={loadNationalResults} />
-        : <section style={panel}><h1>{t('Mes résultats')}</h1><p>{t('La consultation de vos résultats est fermée ou pas encore ouverte.')}</p></section>)}
-      {section === 'documents' && <section style={panel}><h1>{t('Mes documents')}</h1>
+        : <section className="sp-card"><h1>{t('Mes résultats')}</h1><p>{t('La consultation de vos résultats est fermée ou pas encore ouverte.')}</p></section>)}
+      {section === 'documents' && <section className="sp-card"><h1>{t('Mes documents')}</h1>
         {!data.documents.length && <p>{t('Aucun document personnel ajouté par votre établissement.')}</p>}
         <div className="stack gap-10">{data.documents.map((document) => <article key={document.id} className="row gap-10" style={{ justifyContent: 'space-between', borderTop: '1px solid #e4e6ea', paddingTop: 12 }}>
           <div><strong>{document.title}</strong><p className="tiny muted">{document.fileName} · {Math.ceil(document.size / 1024)} {t('Ko')} · {t(document.source === 'admission' ? 'Dossier d’admission' : 'Document personnel')}</p></div>
           <a className="btn btn-secondary" href={document.url ?? `/api/student-portal/documents/${encodeURIComponent(document.id)}`} target="_blank" rel="noreferrer">{t('Consulter / imprimer séparément')}</a>
         </article>)}</div>
       </section>}
-      {section === 'boutique' && <section style={panel}><ResourceShop embedded /></section>}
-      {section === 'messages' && <section style={panel}><div style={{ display: 'flex', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap', alignItems: 'center' }}><h1>{t('Messages de mon établissement')}</h1><button className="btn btn-primary" onClick={() => setCompose(true)}>{t('Nouveau message')}</button></div>
+      {section === 'boutique' && <section className="sp-card"><ResourceShop embedded /></section>}
+      {section === 'messages' && <section className="sp-card"><div style={{ display: 'flex', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap', alignItems: 'center' }}><h1>{t('Messages de mon établissement')}</h1><button className="btn btn-primary" onClick={() => setCompose(true)}>{t('Nouveau message')}</button></div>
         {messageError && <p role="alert">{t(messageError)}</p>}
         <div className="grid mobile-stack-grid" style={{ gridTemplateColumns: 'minmax(220px, 300px) 1fr', gap: 16, marginTop: 16 }}>
           <div className="stack gap-8">{threads.map((item) => <button key={item.id} type="button" onClick={() => setSelected(item.id)} style={{ ...navButton, textAlign: 'left', background: selected === item.id ? '#eaeef6' : 'white' }}>
@@ -307,7 +309,7 @@ export function StudentPortal() {
           </div>
         </div>
       </section>}
-      {section === 'annonces' && <section style={panel}><h1>{t('Annonces de mon établissement')}</h1>
+      {section === 'annonces' && <section className="sp-card"><h1>{t('Annonces de mon établissement')}</h1>
         {!data.announcements.length && <p>{t('Aucune annonce publiée pour le moment.')}</p>}
         {data.announcements.map((item) => <article key={item.id} style={{ borderTop: '1px solid #e4e6ea', paddingTop: 12, marginTop: 12 }}><span style={{ display: 'inline-block', color: '#193169', background: '#e9edf5', borderRadius: 999, padding: '3px 8px', fontSize: 12 }}>{t(item.category === 'communique' ? 'Communiqué' : 'Annonce')}</span><h2>{item.title}</h2><p style={{ whiteSpace: 'pre-wrap' }}>{item.body}</p></article>)}
       </section>}
@@ -351,7 +353,7 @@ export function StudentActivation() {
     catch (err) { setError(t(err instanceof Error ? err.message : 'Activation impossible.')); }
     finally { setPending(false); }
   }
-  return <main style={{ ...shell, maxWidth: 540 }} dir={language === 'ar' ? 'rtl' : 'ltr'}><section style={panel}>
+  return <main className="student-portal" style={{ ...shell, maxWidth: 540 }} dir={language === 'ar' ? 'rtl' : 'ltr'}><section className="sp-card">
     <p>{t('School Net Academy · espace universitaire')}</p><h1>{t('Activer mon espace étudiant')}</h1>
     {checking ? <p>{t('Vérification du lien…')}</p> : done ? <p>{t('Votre compte est prêt.')} <Link to="/connexion">{t('Se connecter')}</Link></p> : !invitation ? <p>{t('Lien invalide ou expiré. Contactez votre établissement.')}</p> : <>
       <p>{t('Bonjour {name}. Créez votre mot de passe pour {email}.', { name: invitation.name, email: invitation.email })}</p>

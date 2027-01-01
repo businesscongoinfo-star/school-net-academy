@@ -7159,6 +7159,78 @@ kbd {
 .school-ministry .school-ministry-ann h4 { margin: 0 0 4px; }
 .school-ministry .school-ministry-ann p { margin: 0; }
 
+/* ======================= Espace élève / étudiant (portail) ======================= */
+.student-portal { color: #252d40; }
+.student-portal .sp-header {
+  display: flex; align-items: center; justify-content: space-between; gap: 14px; flex-wrap: wrap;
+  padding: 18px 20px; border-radius: 20px; color: #fff;
+  background: radial-gradient(130% 180% at 0% 0%, #19b791 0%, #10926f 58%, #0a6d54 100%);
+  box-shadow: 0 16px 38px rgba(13, 130, 99, 0.22);
+}
+.student-portal .sp-brand { display: flex; align-items: center; gap: 13px; min-width: 0; }
+.student-portal .sp-emblem {
+  display: grid; place-items: center; width: 48px; height: 48px; flex: none;
+  border-radius: 14px; background: rgba(255, 255, 255, 0.16); border: 1px solid rgba(255, 255, 255, 0.34); color: #fff;
+}
+.student-portal .sp-brand strong { color: #fff; font-size: 1.08rem; line-height: 1.2; letter-spacing: 0.1px; }
+.student-portal .sp-brand p { margin: 3px 0 0; color: #def4ec; font-size: 0.88rem; }
+.student-portal .sp-logout {
+  flex: none; align-self: flex-start; cursor: pointer; font-weight: 600; font-size: 0.92rem;
+  padding: 9px 16px; border-radius: 11px; color: #fff;
+  background: rgba(255, 255, 255, 0.14); border: 1px solid rgba(255, 255, 255, 0.38);
+}
+.student-portal .sp-logout:hover { background: rgba(255, 255, 255, 0.26); }
+
+.student-portal .sp-tabs {
+  display: flex; gap: 8px; margin-top: 16px; overflow-x: auto; padding-bottom: 4px;
+  -webkit-overflow-scrolling: touch; scrollbar-width: none;
+}
+.student-portal .sp-tabs::-webkit-scrollbar { display: none; }
+.student-portal .sp-tab {
+  flex: none; white-space: nowrap; cursor: pointer; font-weight: 600; font-size: 0.92rem;
+  padding: 9px 16px; border-radius: 999px; color: #3a4258;
+  background: #fff; border: 1px solid #dce3ee; transition: background 0.12s, color 0.12s, border-color 0.12s;
+}
+.student-portal .sp-tab:hover { border-color: #9fb0c9; }
+.student-portal .sp-tab.is-active { background: #15b089; border-color: #15b089; color: #fff; }
+
+.student-portal .sp-card {
+  background: #fff; border: 1px solid #e6e9ef; border-radius: 16px; padding: 18px; margin-top: 16px;
+  box-shadow: 0 8px 24px rgba(20, 30, 60, 0.05);
+}
+.student-portal .sp-card h1 { margin-top: 0; }
+
+.student-portal .sp-hero {
+  margin-top: 16px; padding: 22px; border-radius: 18px; border: 1px solid #d5ece4;
+  background: linear-gradient(120deg, #eafaf4 0%, #f5fbf9 60%, #eef6fb 100%);
+}
+.student-portal .sp-hero-eyebrow { margin: 0; color: #0f8e6f; font-weight: 600; font-size: 0.86rem; }
+.student-portal .sp-hero h1 { margin: 6px 0 8px; font-size: 1.7rem; }
+.student-portal .sp-hero p { margin: 0 0 4px; max-width: 62ch; }
+.student-portal .sp-hero-meta { margin-top: 10px; color: #4a5268; }
+
+.student-portal .sp-stats {
+  display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 12px; margin-top: 16px;
+}
+.student-portal .sp-stat {
+  text-align: left; cursor: pointer; padding: 16px; border-radius: 14px;
+  background: #fff; border: 1px solid #e6e9ef; border-left: 3px solid #15b089;
+  box-shadow: 0 6px 18px rgba(20, 30, 60, 0.04); transition: transform 0.12s, box-shadow 0.12s;
+}
+.student-portal .sp-stat:hover { transform: translateY(-2px); box-shadow: 0 12px 26px rgba(20, 30, 60, 0.08); }
+.student-portal .sp-stat strong { display: block; font-size: 1.8rem; color: #0f8e6f; font-variant-numeric: tabular-nums; line-height: 1.1; }
+.student-portal .sp-stat div { margin-top: 3px; color: #5a6478; font-size: 0.88rem; }
+
+.student-portal .sp-banner { margin-top: 16px; padding: 18px; border-radius: 16px; border: 1px solid; }
+.student-portal .sp-banner.is-ok { border-color: #aad8bd; background: #f3faf6; }
+.student-portal .sp-banner.is-alert { border-color: #e7aaa3; background: #fff7f5; }
+.student-portal .sp-banner h2 { margin-top: 0; }
+
+@media (max-width: 640px) {
+  .student-portal .sp-hero h1 { font-size: 1.45rem; }
+  .student-portal .sp-stat strong { font-size: 1.55rem; }
+}
+
 /* Tableau de bord ministère : indicateurs, répartition et liste des utilisateurs */
 .ministry-shell .ministry-kpis {
   display: grid;
