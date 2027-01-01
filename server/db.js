@@ -1302,6 +1302,22 @@ CREATE INDEX IF NOT EXISTS idx_student_access_override_lookup
   ON student_access_overrides(school_id,student_id,revoked_at,valid_until);
 `;
 
+/**
+ * Messagerie interne de l'équipe plateforme (super-administration) : un canal
+ * partagé entre les agents. Ajout uniquement (`IF NOT EXISTS`).
+ */
+const PLATFORM_CHAT_SCHEMA = `
+CREATE TABLE IF NOT EXISTS platform_messages (
+  id TEXT PRIMARY KEY,
+  author_id TEXT REFERENCES users(id) ON DELETE SET NULL,
+  author_name TEXT NOT NULL,
+  author_role TEXT,
+  body TEXT NOT NULL,
+  created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_platform_messages_created ON platform_messages(created_at);
+`;
+
 const PAYROLL_SCHEMA = `
 -- Registre et lots de paie isolés par établissement.
 CREATE TABLE IF NOT EXISTS payroll_profiles (
@@ -2350,6 +2366,7 @@ export function migrate() {
   // Dérogations de pointage élèves : la table existe avant le cloisonnement afin
   // que le parcours standard crée son index et vérifie l'isolation par école.
   db.exec(STUDENT_ACCESS_SCHEMA);
+  db.exec(PLATFORM_CHAT_SCHEMA);
   // Demandes d'accès public : présentes avant le cloisonnement et limitées à
   // l'établissement choisi; leur statut en attente ne donne aucun accès métier.
   db.exec(SCHOOL_JOIN_SCHEMA);
