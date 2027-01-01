@@ -2272,6 +2272,14 @@ router.post('/billing/checkout', asyncHandler(async (req, res) => {
   if (!userHasStaffPermission(req.user, 'finance.manage')) throw forbidden();
   const tenant = req.user.tenantId ? get('SELECT * FROM tenants WHERE id = ?', req.user.tenantId) : null;
   if (!tenant) throw badRequest('Aucun établissement associé à ce compte.');
+  // Garde RDC : Monerails ne règle pas le Franc congolais (CDF). Une école de
+  // RD Congo passe toujours par OPT Gateway, même si aucune passerelle OPT n'est
+  // encore configurée — pour ne jamais lancer un paiement Monerails voué à échouer.
+  const tenantCountry = String(tenant.country_code ?? '').toUpperCase();
+  const tenantCurrency = String(tenant.currency ?? '').toUpperCase();
+  if (tenantCountry === 'CD' || tenantCurrency === 'CDF') {
+    throw badRequest('La RD Congo règle ses abonnements en ligne via OPT Gateway (Monerails ne traite pas le Franc congolais) : utilisez le paiement OPT Gateway.');
+  }
   // Routage piloté par la règle pays : si le super-administrateur a désigné OPT
   // Gateway comme passerelle d'encaissement en ligne pour ce pays, on y oriente le
   // paiement au lieu de Monerails — sans dépendre d'un code pays en dur.
