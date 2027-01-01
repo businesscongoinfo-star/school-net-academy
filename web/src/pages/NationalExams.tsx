@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useMutation, useQuery } from '@tanstack/react-query';
 import { Link } from 'react-router-dom';
-import { CheckCircle2, Clock, Download, ShieldCheck } from 'lucide-react';
+import { CalendarClock, CheckCircle2, Clock, Download, Landmark, ShieldCheck } from 'lucide-react';
 import { ApiError, get, post } from '../lib/api';
 import { COUNTRIES } from '../lib/countries';
 import { Button, Field, Input, Select } from '../components/ui';
@@ -170,9 +170,12 @@ export function NationalExams() {
       )}
 
       {!found.length && sessions.isSuccess && (
-        <p className="nx-card nx-card-center muted" role="status">
-          {__snaT('Aucun examen n’est ouvert au public pour ce pays pour le moment.')}
-        </p>
+        <section className="nx-card nx-empty" role="status">
+          <span className="nx-empty-icon" aria-hidden="true"><CalendarClock size={26} /></span>
+          <h2>{__snaT('Aucune consultation ouverte pour l’instant')}</h2>
+          <p className="muted">{__snaT('Aucun examen n’est ouvert au public pour ce pays pour le moment.')}</p>
+          <p className="small muted">{__snaT('Cette page se met à jour automatiquement dès qu’un examen est ouvert.')}</p>
+        </section>
       )}
 
       {lookup.isError && (
@@ -216,27 +219,24 @@ export function NationalExams() {
         <h2 id="nx-services-title">{__snaT('Ce qu’il faut savoir')}</h2>
         <div className="nx-services-grid">
           <article className="nx-service">
-            <ShieldCheck size={20} aria-hidden="true" />
-            <h3>{__snaT('Résultats officiels')}</h3>
+            <div className="nx-service-head"><ShieldCheck size={18} aria-hidden="true" /><h3>{__snaT('Résultats officiels')}</h3></div>
             <p className="muted small">{__snaT('Les notes apparaissent seulement après leur publication par l’administration de l’examen. Avant cela, la page indique la date prévue ou que les résultats ne sont pas encore disponibles.')}</p>
           </article>
           <article className="nx-service">
-            <CheckCircle2 size={20} aria-hidden="true" />
-            <h3>{__snaT('Identifiants')}</h3>
+            <div className="nx-service-head"><CheckCircle2 size={18} aria-hidden="true" /><h3>{__snaT('Identifiants')}</h3></div>
             <p className="muted small">{__snaT('Le code candidat et le matricule vous sont donnés par votre établissement. Selon le pays, le matricule demandé peut être le matricule national.')}</p>
           </article>
           <article className="nx-service">
-            <Download size={20} aria-hidden="true" />
-            <h3>{__snaT('Relevé PDF')}</h3>
+            <div className="nx-service-head"><Download size={18} aria-hidden="true" /><h3>{__snaT('Relevé PDF')}</h3></div>
             <p className="muted small">{__snaT('Dès la publication, votre relevé est créé automatiquement dans votre espace élève, et reste téléchargeable tant que la consultation est ouverte.')}</p>
           </article>
           <article className="nx-service">
-            <Clock size={20} aria-hidden="true" />
-            <h3>{__snaT('Date de fermeture')}</h3>
+            <div className="nx-service-head"><Clock size={18} aria-hidden="true" /><h3>{__snaT('Date de fermeture')}</h3></div>
             <p className="muted small">{__snaT('Certaines consultations ont une date de fin. Après cette heure, le résultat n’est plus accessible en ligne ; le compte à rebours indique le temps restant.')}</p>
           </article>
         </div>
         <p className="small muted nx-help">{__snaT('Besoin d’aide ? Adressez-vous à votre établissement, qui gère les inscriptions de ses élèves à School Net Academy.')}</p>
+        <p className="nx-official"><Landmark size={14} aria-hidden="true" /> {__snaT('Portail officiel de consultation des résultats des examens nationaux.')}</p>
       </section>
     </main>
   );
