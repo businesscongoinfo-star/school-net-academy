@@ -241,6 +241,9 @@ export function AppShell() {
   /** Un compte du personnel ne voit que les entrées de son domaine. */
   const visibleFor = (item: NavItem) => {
     if (!item.roles.includes(role) || !institutionRouteVisible(institutionMode, item.to)) return false;
+    // Un agent de la plateforme (super administration) ne souscrit pas d'abonnement :
+    // l'espace d'achat appartient aux établissements, pas à l'équipe plateforme.
+    if (item.to === '/app/abonnement' && user?.platformRole) return false;
     // Une route à service activé n'est pas affichée tant que l'état du tenant
     // n'a pas été chargé : la barre latérale ne clignote pas avec des liens
     // auxquels l'API répondrait ensuite 403.
@@ -273,16 +276,22 @@ export function AppShell() {
   const settingsPath = isPlatformOnly ? '/plateforme/parametres' : '/app/parametres';
 
   const access = user.access;
-  const trialLabel = access?.status === 'essai'
-    ? `Essai · ${access.daysLeft ?? 0} j`
-    : access?.blocked
-      ? 'Abonnement requis'
-      : access?.status === 'actif'
-        ? 'Abonnement actif'
-        : null;
+  // Un agent de la plateforme n'a pas d'abonnement : aucune pastille d'essai ni
+  // d'état d'abonnement ne le concerne (la pastille renvoie vers la page d'achat).
+  const trialLabel = user?.platformRole
+    ? null
+    : access?.status === 'essai'
+      ? `Essai · ${access.daysLeft ?? 0} j`
+      : access?.blocked
+        ? 'Abonnement requis'
+        : access?.status === 'actif'
+          ? 'Abonnement actif'
+          : null;
   // Seule la direction (admin) ou un personnel autorisé (droit « finance.manage »)
   // peut ouvrir et gérer l'abonnement. Les familles et les enseignants n'y accèdent pas.
-  const canManageBilling = hasStaffPermission(user, 'finance.manage');
+  // La pastille d'abonnement/essai et l'accès à la facturation sont réservés aux
+  // établissements. Un agent de la plateforme n'a pas d'abonnement à gérer.
+  const canManageBilling = hasStaffPermission(user, 'finance.manage') && !user?.platformRole;
 
   const handleLogout = async () => {
     await logout();
