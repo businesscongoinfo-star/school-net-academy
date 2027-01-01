@@ -36,6 +36,8 @@ export function Programs() {
   const toast = useToast();
   const queryClient = useQueryClient();
   const canManageUniversity = hasStaffPermission(user, 'university.manage');
+  // Même garde que l'API : sans ce droit, le serveur refuse toute requête contenant « tuitionFee ».
+  const canManageFees = hasStaffPermission(user, 'finance.manage');
 
   const [search, setSearch] = useState('');
   const [degree, setDegree] = useState('');
@@ -81,18 +83,19 @@ export function Programs() {
     setForm({
       name: program.name, code: program.code, facultyId: program.facultyId, degree: program.degree,
       durationYears: String(program.durationYears), totalCredits: String(program.totalCredits),
-      tuitionFee: String(program.tuitionFee), status: program.status, description: program.description ?? '',
+      tuitionFee: String(program.tuitionFee ?? 0), status: program.status, description: program.description ?? '',
     });
     setFormError(null);
     setFormOpen(true);
   }
 
   const saveMutation = useMutation({
-    mutationFn: (payload: FormState) => (
-      editing
+    mutationFn: ({ tuitionFee, ...rest }: FormState) => {
+      const payload = canManageFees ? { ...rest, tuitionFee } : rest;
+      return editing
         ? patch(`/programs/${editing.id}`, payload)
-        : post('/programs', payload)
-    ),
+        : post('/programs', payload);
+    },
     onSuccess: () => {
       invalidate();
       toast.success(editing ? 'Filière mise à jour' : 'Filière créée', form.name);
@@ -286,9 +289,13 @@ export function Programs() {
           <Field label="Crédits requis" htmlFor="pCredits">
             <Input id="pCredits" type="number" min={1} max={600} value={form.totalCredits} onChange={(event) => setForm({ ...form, totalCredits: event.target.value })} />
           </Field>
-          <Field label={__snaT("Frais annuels (FCFA)")} htmlFor="pFee" className="span-2">
-            <Input id="pFee" type="number" min={0} step={5000} value={form.tuitionFee} onChange={(event) => setForm({ ...form, tuitionFee: event.target.value })} />
-          </Field>
+          {canManageFees ? (
+            <Field label={__snaT("Frais annuels (FCFA)")} htmlFor="pFee" className="span-2">
+              <Input id="pFee" type="number" min={0} step={5000} value={form.tuitionFee} onChange={(event) => setForm({ ...form, tuitionFee: event.target.value })} />
+            </Field>
+          ) : (
+            <p className="hint span-2">{__snaT("Les frais annuels sont fixés par la direction ou le vice-rectorat.")}</p>
+          )}
           <Field label={__snaT("Description")} htmlFor="pDesc" className="span-2">
             <Textarea id="pDesc" value={form.description} onChange={(event) => setForm({ ...form, description: event.target.value })} placeholder="Objectifs, débouchés, conditions d'admission…" />
           </Field>
