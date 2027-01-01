@@ -5041,39 +5041,75 @@ export { ensurePlatformSeed };
 /* ---------------------- Messagerie interne de l'équipe --------------------- */
 
 /** Canal partagé entre agents de la super-administration (tous rôles plateforme). */
+function decorateTeamMessage(row, meId) {
+  return {
+    id: row.id,
+    authorId: row.authorId,
+    authorName: row.authorName,
+    authorRole: row.authorRole,
+    authorRoleLabel: PLATFORM_ROLES[row.authorRole]?.label ?? null,
+    recipientId: row.recipientId ?? null,
+    recipientName: row.recipientId ? (row.recipientName ?? null) : null,
+    private: Boolean(row.recipientId),
+    body: row.body,
+    createdAt: row.createdAt,
+    mine: row.authorId === meId,
+  };
+}
+
 router.get('/team-chat', requirePlatform(), asyncHandler(async (req, res) => {
   res.setHeader('Cache-Control', 'no-store');
+  const meId = req.user.id;
+  // Un agent voit : les messages de groupe (recipient_id NULL), les messages
+  // privés qui lui sont adressés, et les messages privés qu'il a envoyés.
   const rows = all(
-    `SELECT id, author_id AS authorId, author_name AS authorName, author_role AS authorRole, body, created_at AS createdAt
-       FROM platform_messages ORDER BY created_at DESC, rowid DESC LIMIT 200`,
+    `SELECT m.id, m.author_id AS authorId, m.author_name AS authorName, m.author_role AS authorRole,
+            m.recipient_id AS recipientId, r.name AS recipientName, m.body, m.created_at AS createdAt
+       FROM platform_messages m
+       LEFT JOIN users r ON r.id = m.recipient_id
+      WHERE m.recipient_id IS NULL OR m.recipient_id = ? OR m.author_id = ?
+      ORDER BY m.created_at DESC, m.rowid DESC LIMIT 200`,
+    meId, meId,
   );
   rows.reverse();
+  // Liste des destinataires possibles : les autres agents de la plateforme.
+  const agents = all(
+    `SELECT id, name, platform_role AS platformRole FROM users
+      WHERE platform_role IS NOT NULL AND id <> ? ORDER BY name`,
+    meId,
+  ).map((a) => ({ id: a.id, name: a.name, roleLabel: PLATFORM_ROLES[a.platformRole]?.label ?? null }));
   res.json({
-    messages: rows.map((row) => ({
-      ...row,
-      authorRoleLabel: PLATFORM_ROLES[row.authorRole]?.label ?? null,
-      mine: row.authorId === req.user.id,
-    })),
-    me: { id: req.user.id, name: req.user.name },
+    messages: rows.map((row) => decorateTeamMessage(row, meId)),
+    agents,
+    me: { id: meId, name: req.user.name },
   });
 }));
 
 router.post('/team-chat', requirePlatform(), asyncHandler(async (req, res) => {
   res.setHeader('Cache-Control', 'no-store');
-  const data = parseBody(z.object({ body: z.string().trim().min(1, 'Message vide.').max(4000) }).strict(), req.body);
+  const data = parseBody(z.object({
+    body: z.string().trim().min(1, 'Message vide.').max(4000),
+    recipientId: z.string().trim().min(1).max(64).nullable().optional(),
+  }).strict(), req.body);
+  let recipientId = data.recipientId ?? null;
+  if (recipientId) {
+    const target = get('SELECT id FROM users WHERE id = ? AND platform_role IS NOT NULL', recipientId);
+    if (!target) throw badRequest('Destinataire introuvable dans l’équipe plateforme.');
+    if (recipientId === req.user.id) throw badRequest('Choisissez un autre destinataire que vous-même.');
+  }
   const id = uid('pmsg');
   const timestamp = now();
   const role = req.user.platformRole ?? req.user.platform_role ?? null;
   const name = req.user.name ?? 'Agent';
-  run(`INSERT INTO platform_messages (id, author_id, author_name, author_role, body, created_at)
-       VALUES (?, ?, ?, ?, ?, ?)`, id, req.user.id, name, role, data.body, timestamp);
-  res.status(201).json({
-    message: {
-      id, authorId: req.user.id, authorName: name, authorRole: role,
-      authorRoleLabel: PLATFORM_ROLES[role]?.label ?? null,
-      body: data.body, createdAt: timestamp, mine: true,
-    },
-  });
+  run(`INSERT INTO platform_messages (id, author_id, author_name, author_role, recipient_id, body, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?)`, id, req.user.id, name, role, recipientId, data.body, timestamp);
+  const row = get(
+    `SELECT m.id, m.author_id AS authorId, m.author_name AS authorName, m.author_role AS authorRole,
+            m.recipient_id AS recipientId, r.name AS recipientName, m.body, m.created_at AS createdAt
+       FROM platform_messages m LEFT JOIN users r ON r.id = m.recipient_id WHERE m.id = ?`,
+    id,
+  );
+  res.status(201).json({ message: decorateTeamMessage(row, req.user.id) });
 }));
 
 export default router;

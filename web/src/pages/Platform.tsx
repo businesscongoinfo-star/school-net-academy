@@ -2852,31 +2852,41 @@ function StaffEditDialog({ member, saving, onClose, onSave }: {
   );
 }
 
+type TeamAgent = { id: string; name: string; roleLabel: string | null };
 type TeamMessage = {
   id: string; authorId: string; authorName: string; authorRole: string | null;
-  authorRoleLabel: string | null; body: string; createdAt: string; mine: boolean;
+  authorRoleLabel: string | null; recipientId: string | null; recipientName: string | null;
+  private: boolean; body: string; createdAt: string; mine: boolean;
 };
 
-/** Messagerie interne : canal partagé entre agents de la super administration. */
+/**
+ * Messagerie interne de la super administration : message de groupe (toute
+ * l'équipe) ou message privé adressé à un agent précis, que lui seul voit.
+ */
 function TeamChatTab() {
   const language = useLanguage();
   const t = (value: string) => translate(language, value);
   const { error: toastError } = useToast();
   const queryClient = useQueryClient();
   const [body, setBody] = useState('');
+  const [recipientId, setRecipientId] = useState('');
   const endRef = useRef<HTMLDivElement | null>(null);
 
   const chat = useQuery({
     queryKey: ['platform', 'team-chat'],
-    queryFn: () => get<{ messages: TeamMessage[] }>('/platform/team-chat'),
+    queryFn: () => get<{ messages: TeamMessage[]; agents: TeamAgent[] }>('/platform/team-chat'),
     refetchInterval: 20_000,
   });
   const messages = chat.data?.messages ?? [];
+  const agents = chat.data?.agents ?? [];
+  const isPrivate = recipientId !== '';
 
   useEffect(() => { endRef.current?.scrollIntoView({ block: 'end' }); }, [messages.length]);
 
   const send = useMutation({
-    mutationFn: (text: string) => post<{ message: TeamMessage }>('/platform/team-chat', { body: text }),
+    mutationFn: (text: string) => post<{ message: TeamMessage }>('/platform/team-chat', {
+      body: text, recipientId: recipientId || null,
+    }),
     onSuccess: () => { setBody(''); queryClient.invalidateQueries({ queryKey: ['platform', 'team-chat'] }); },
     onError: (err) => toastError('Envoi impossible', err instanceof ApiError ? err.message : 'Veuillez réessayer.'),
   });
@@ -2896,8 +2906,10 @@ function TeamChatTab() {
             ? <EmptyState icon={MessageSquare} title={<StaticText source={'Aucun message'} />} description={t('Démarrez la conversation avec votre équipe.')} />
             : messages.map((message) => (
               <div key={message.id} className={`plat-chat-msg${message.mine ? ' is-mine' : ''}`}>
-                <div className="plat-chat-bubble">
-                  {!message.mine && <div className="plat-chat-author">{message.authorName}{message.authorRoleLabel ? ` · ${translate(language, message.authorRoleLabel)}` : ''}</div>}
+                <div className={`plat-chat-bubble${message.private ? ' is-private' : ''}`}>
+                  {message.mine
+                    ? (message.private && <div className="plat-chat-meta">{t('Privé · à')} {message.recipientName ?? t('un agent')}</div>)
+                    : <div className="plat-chat-author">{message.authorName}{message.authorRoleLabel ? ` · ${translate(language, message.authorRoleLabel)}` : ''}{message.private ? ` · ${t('Privé')}` : ''}</div>}
                   <p>{message.body}</p>
                   <time className="plat-chat-time">{formatDateTime(message.createdAt)}</time>
                 </div>
@@ -2906,8 +2918,23 @@ function TeamChatTab() {
         <div ref={endRef} />
       </div>
       <form className="plat-chat-compose" onSubmit={submit}>
-        <Textarea rows={2} maxLength={4000} value={body} placeholder={t('Écrire à l’équipe…')} onChange={(event) => setBody(event.target.value)} />
-        <Button type="submit" disabled={send.isPending || !body.trim()}>{t('Envoyer')}</Button>
+        <div className="plat-chat-to">
+          <label>{t('Destinataire')}</label>
+          <Select value={recipientId} onChange={(event) => setRecipientId(event.target.value)}>
+            <option value="">{t('Toute l’équipe (groupe)')}</option>
+            {agents.map((agent) => (
+              <option key={agent.id} value={agent.id}>
+                {agent.name}{agent.roleLabel ? ` · ${translate(language, agent.roleLabel)}` : ''}
+              </option>
+            ))}
+          </Select>
+        </div>
+        <Textarea rows={2} maxLength={4000} value={body}
+          placeholder={isPrivate ? t('Message privé à cet agent…') : t('Écrire à l’équipe…')}
+          onChange={(event) => setBody(event.target.value)} />
+        <Button type="submit" disabled={send.isPending || !body.trim()}>
+          {isPrivate ? t('Envoyer en privé') : t('Envoyer')}
+        </Button>
       </form>
     </div>
   </Card>;

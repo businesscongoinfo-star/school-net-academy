@@ -11,6 +11,12 @@ export const PLATFORM_ADMIN_TRANSLATIONS: Record<string, UiTranslation> = {
   "Chargement des messages…": ["Loading messages…", "Inapakia ujumbe…", "جارٍ تحميل الرسائل…", "A carregar mensagens…"],
   "Démarrez la conversation avec votre équipe.": ["Start the conversation with your team.", "Anzisha mazungumzo na timu yako.", "ابدأ المحادثة مع فريقك.", "Inicie a conversa com a sua equipa."],
   "Écrire à l’équipe…": ["Write to the team…", "Andika kwa timu…", "اكتب إلى الفريق…", "Escrever à equipa…"],
+  "Toute l’équipe (groupe)": ["Whole team (group)", "Timu nzima (kikundi)", "الفريق بأكمله (مجموعة)", "Toda a equipa (grupo)"],
+  "Message privé à cet agent…": ["Private message to this agent…", "Ujumbe wa faragha kwa ajenti huyu…", "رسالة خاصة إلى هذا الوكيل…", "Mensagem privada para este agente…"],
+  "Envoyer en privé": ["Send privately", "Tuma kwa faragha", "إرسال بشكل خاص", "Enviar em privado"],
+  "Privé · à": ["Private · to", "Faragha · kwa", "خاص · إلى", "Privado · para"],
+  "Privé": ["Private", "Faragha", "خاص", "Privado"],
+  "un agent": ["an agent", "ajenti", "وكيل", "um agente"],
   // Vidéo publique — bouton « Regarder la vidéo » (lien externe).
   "Lien « Regarder la vidéo » (YouTube, TikTok…)": ["“Watch the video” link (YouTube, TikTok…)", "Kiungo cha « Tazama video » (YouTube, TikTok…)", "رابط « مشاهدة الفيديو » (YouTube، TikTok…)", "Link « Ver o vídeo » (YouTube, TikTok…)"],
   "Facultatif. Renseigné, un bouton « Regarder la vidéo » bien visible sur l’accueil redirige le visiteur vers cette vidéo (nouvel onglet). Laissez vide pour utiliser le lecteur intégré ci-dessus.": ["Optional. When set, a prominent “Watch the video” button on the home page redirects the visitor to this video (new tab). Leave empty to use the built-in player above.", "Si lazima. Ikijazwa, kitufe « Tazama video » kinachoonekana vizuri kwenye ukurasa wa nyumbani humwelekeza mgeni kwenye video hii (kichupo kipya). Acha wazi ili kutumia kicheza kilichojengwa hapo juu.", "اختياري. عند تعبئته، يوجّه زر « مشاهدة الفيديو » الظاهر في الصفحة الرئيسية الزائر إلى هذا الفيديو (علامة تبويب جديدة). اتركه فارغًا لاستخدام المشغّل المدمج أعلاه.", "Opcional. Quando preenchido, um botão « Ver o vídeo » bem visível na página inicial redireciona o visitante para este vídeo (novo separador). Deixe vazio para usar o leitor integrado acima."],

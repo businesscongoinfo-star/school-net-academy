@@ -1312,6 +1312,7 @@ CREATE TABLE IF NOT EXISTS platform_messages (
   author_id TEXT REFERENCES users(id) ON DELETE SET NULL,
   author_name TEXT NOT NULL,
   author_role TEXT,
+  recipient_id TEXT REFERENCES users(id) ON DELETE SET NULL,
   body TEXT NOT NULL,
   created_at TEXT NOT NULL
 );
@@ -2367,6 +2368,10 @@ export function migrate() {
   // que le parcours standard crée son index et vérifie l'isolation par école.
   db.exec(STUDENT_ACCESS_SCHEMA);
   db.exec(PLATFORM_CHAT_SCHEMA);
+  // Destinataire d'un message interne : NULL = message de groupe (toute l'équipe),
+  // sinon l'identifiant de l'agent à qui le message privé est adressé.
+  ensureColumn('platform_messages', 'recipient_id', 'TEXT');
+  db.exec('CREATE INDEX IF NOT EXISTS idx_platform_messages_recipient ON platform_messages(recipient_id);');
   // Demandes d'accès public : présentes avant le cloisonnement et limitées à
   // l'établissement choisi; leur statut en attente ne donne aucun accès métier.
   db.exec(SCHOOL_JOIN_SCHEMA);

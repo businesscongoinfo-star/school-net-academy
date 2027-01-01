@@ -7249,11 +7249,21 @@ kbd {
 .plat-chat-bubble p { margin: 0; white-space: pre-wrap; word-break: break-word; }
 .plat-chat-author { font-size: 0.78rem; font-weight: 700; color: #1d4390; margin-bottom: 3px; }
 .plat-chat-time { display: block; margin-top: 4px; font-size: 0.72rem; opacity: 0.7; }
+/* Message privé : accent ambré pour le distinguer du message de groupe. */
+.plat-chat-bubble.is-private { border-color: #e0a92e; box-shadow: inset 3px 0 0 #e0a92e; }
+.plat-chat-msg.is-mine .plat-chat-bubble.is-private { box-shadow: inset -3px 0 0 #ffe08a; }
+.plat-chat-meta {
+  font-size: 0.72rem; font-weight: 700; margin-bottom: 3px;
+  opacity: 0.92; display: flex; align-items: center; gap: 4px;
+}
 .plat-chat-compose {
-  display: flex; gap: 8px; align-items: flex-end; border-top: 1px solid #e6e9ef;
+  display: flex; flex-wrap: wrap; gap: 8px; align-items: flex-end; border-top: 1px solid #e6e9ef;
   padding-top: 12px; margin-top: 8px;
 }
-.plat-chat-compose textarea { flex: 1 1 auto; resize: vertical; }
+.plat-chat-to { display: flex; flex-direction: column; gap: 3px; flex: 1 1 200px; }
+.plat-chat-to label { font-size: 0.74rem; font-weight: 700; color: #51607a; }
+.plat-chat-to select { width: 100%; }
+.plat-chat-compose textarea { flex: 1 1 100%; resize: vertical; }
 
 /* Tableau de bord ministère : indicateurs, répartition et liste des utilisateurs */
 .ministry-shell .ministry-kpis {
