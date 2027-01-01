@@ -14,6 +14,9 @@ export function SubscriptionNotice({ user }: { user: User | null }) {
   const language = useLanguage();
   const access = user?.access;
   if (!user || !access || user.role === 'parent' || user.role === 'student') return null;
+  // Un agent de la plateforme n'a pas d'abonnement : aucune échéance ni rappel
+  // de renouvellement ne le concerne.
+  if (user.platformRole) return null;
   if (access.status === 'actif' && typeof access.daysLeft === 'number' && access.daysLeft <= SUBSCRIPTION_NOTICE_DAYS) {
     const days = Math.max(0, access.daysLeft);
     return (

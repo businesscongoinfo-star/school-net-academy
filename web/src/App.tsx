@@ -268,7 +268,7 @@ function MinistryGate({ children }: { children: ReactNode }) {
   return <>{children}</>;
 }
 
-function RoleGate({ roles, module, service, permission, children }: { roles: string[]; module?: string; service?: string; permission?: string; children: ReactNode }) {
+function RoleGate({ roles, module, service, permission, blockPlatform, children }: { roles: string[]; module?: string; service?: string; permission?: string; blockPlatform?: boolean; children: ReactNode }) {
   const { user } = useAuth();
   const tenantId = user?.tenantId ?? user?.tenant?.id ?? null;
   const modulesQuery = useQuery({
@@ -278,6 +278,9 @@ function RoleGate({ roles, module, service, permission, children }: { roles: str
     staleTime: 30_000,
   });
   if (!user) return null;
+  // Un agent de la plateforme n'a pas d'abonnement à souscrire : on le renvoie
+  // vers son espace de super administration plutôt que vers la page d'achat.
+  if (blockPlatform && user.platformRole) return <Navigate to="/plateforme" replace />;
   if (!roles.includes(user.role)) return <Navigate to="/app" replace />;
   // Un membre du personnel n'ouvre que les pages de son domaine.
   if ((user.role === 'staff' || user.role === 'teacher') && module && !hasStaffModule(user, module)) {
@@ -398,7 +401,7 @@ export function App() {
         <Route path="presences-equipe" element={page(<RoleGate roles={['admin', 'teacher', 'staff']}><TeamAttendance /></RoleGate>)} />
         <Route path="cartes" element={page(<RoleGate roles={['admin', 'teacher', 'staff']} module="cards" service="presences"><Cards /></RoleGate>)} />
         <Route path="parametres" element={page(<Settings />)} />
-        <Route path="abonnement" element={page(<RoleGate roles={['admin', 'staff']} permission="finance.manage"><Billing /></RoleGate>)} />
+        <Route path="abonnement" element={page(<RoleGate roles={['admin', 'staff']} permission="finance.manage" blockPlatform><Billing /></RoleGate>)} />
         <Route path="assistance" element={page(<RoleGate roles={['admin', 'parent', 'teacher', 'staff']}><Support /></RoleGate>)} />
       </Route>
 
