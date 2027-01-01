@@ -50,6 +50,7 @@ import scheduleRoutes from './routes/schedules.js';
 import libraryRoutes from './routes/library.js';
 import attendanceRoutes from './routes/attendance.js';
 import attendanceCronRoutes from './routes/cron.js';
+import { runAutomaticAbsenceJob } from './attendanceAutomation.js';
 import cardRoutes from './routes/cards.js';
 import analyticsRoutes from './routes/analytics.js';
 import searchRoutes from './routes/search.js';
@@ -529,6 +530,23 @@ try {
   // Relevés de supervision uniquement (aucune donnée d'établissement) :
   // conservation d'un an pour garder un historique de diagnostic.
   pruneMetrics(365);
+} catch { /* environnement sans minuteur */ }
+
+// Pointage automatique des absences : minuteur interne, en plus du ping planifié
+// (GitHub Actions) qui réveille le service gratuit. Tant que le processus est
+// éveillé, les absences échues sont créées toutes les ATTENDANCE_TICK_MINUTES
+// minutes (défaut 5 ; 0 désactive). Le verrou partagé de persistance et les
+// marqueurs idempotents empêchent tout doublon avec le ping externe.
+try {
+  const tickMinutes = Number(process.env.ATTENDANCE_TICK_MINUTES ?? 5);
+  if (Number.isFinite(tickMinutes) && tickMinutes > 0 && process.env.NODE_ENV !== 'test') {
+    const runTick = () => { runAutomaticAbsenceJob().catch(() => { /* journalisé dans la tâche */ }); };
+    const attendanceTimer = setInterval(runTick, tickMinutes * 60_000);
+    if (typeof attendanceTimer.unref === 'function') attendanceTimer.unref();
+    // Premier passage peu après le démarrage, sans bloquer le boot.
+    const warmup = setTimeout(runTick, 30_000);
+    if (typeof warmup.unref === 'function') warmup.unref();
+  }
 } catch { /* environnement sans minuteur */ }
 
 /**

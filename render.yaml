@@ -45,6 +45,12 @@ services:
       # (.github/workflows/attendance-cron.yml) : il appelle /api/cron/attendance.
       - key: ATTENDANCE_CRON_SECRET
         sync: false
+      # Minuteur interne du pointage automatique des absences, en minutes. Tant
+      # que le service est éveillé, les absences échues sont créées à cette
+      # cadence (en complément du ping GitHub qui réveille le service gratuit).
+      # Défaut 5 si non défini ; 0 désactive le minuteur interne.
+      - key: ATTENDANCE_TICK_MINUTES
+        value: "5"
       - key: SUPERADMIN_PASSWORD
         sync: false
       # Domaine public canonique : utilisé pour les retours Checkout et le webhook Monerails.
