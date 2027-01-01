@@ -7134,6 +7134,31 @@ kbd {
 .ministry-shell .ministry-tabs .btn-primary { background: #1d4390; border-color: #1d4390; color: #fff; }
 .ministry-shell .ministry-tabs .btn-primary:hover { background: #17336f; border-color: #17336f; }
 
+/* Espace école : page « Ministère de tutelle » (lecture seule) */
+.school-ministry .school-ministry-banner {
+  display: flex; align-items: center; gap: 12px; padding: 14px 16px; border-radius: 14px; color: #fff;
+  background: radial-gradient(120% 160% at 0% 0%, #1a3d90 0%, #1d4390 55%, #142f66 100%);
+  box-shadow: 0 12px 28px rgba(20, 47, 102, 0.18);
+}
+.school-ministry .school-ministry-emblem {
+  display: grid; place-items: center; flex: none; width: 42px; height: 42px; border-radius: 12px;
+  background: rgba(255, 255, 255, 0.14); border: 1px solid rgba(255, 255, 255, 0.28); color: #fff;
+}
+.school-ministry .school-ministry-eyebrow {
+  margin: 0 0 2px; font-size: 0.72rem; letter-spacing: 0.1em; text-transform: uppercase; font-weight: 700; color: #bcd0f5;
+}
+.school-ministry .school-ministry-banner strong { color: #fff; font-size: 1.02rem; line-height: 1.25; }
+.school-ministry .card-head h3 svg { vertical-align: -3px; margin-right: 6px; color: #1d4390; }
+.school-ministry .school-ministry-exams { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+.school-ministry .school-ministry-exams li {
+  display: flex; align-items: center; justify-content: space-between; gap: 12px;
+  padding: 10px 12px; border: 1px solid var(--line); border-left: 3px solid #1d4390; border-radius: 10px;
+}
+.school-ministry .school-ministry-date { white-space: nowrap; color: #1d4390; font-weight: 600; font-size: 0.88rem; }
+.school-ministry .school-ministry-ann { border: 1px solid var(--line); border-radius: 12px; padding: 12px 14px; }
+.school-ministry .school-ministry-ann h4 { margin: 0 0 4px; }
+.school-ministry .school-ministry-ann p { margin: 0; }
+
 /* Tableau de bord ministère : indicateurs, répartition et liste des utilisateurs */
 .ministry-shell .ministry-kpis {
   display: grid;

@@ -71,6 +71,7 @@ const Parents = lazy(() => import('./pages/Parents').then((module) => ({ default
 const Schools = lazy(() => import('./pages/Schools').then((module) => ({ default: module.Schools })));
 const Canteen = lazy(() => import('./pages/Canteen').then((module) => ({ default: module.Canteen })));
 const SchoolNationalExams = lazy(() => import('./pages/SchoolNationalExams').then((module) => ({ default: module.SchoolNationalExams })));
+const SchoolMinistry = lazy(() => import('./pages/SchoolMinistry').then((module) => ({ default: module.SchoolMinistry })));
 const NationalExams = lazy(() => import('./pages/NationalExams').then((module) => ({ default: module.NationalExams })));
 const Directory = lazy(() => import('./pages/Directory').then((module) => ({ default: module.Directory })));
 const SchoolProfile = lazy(() => import('./pages/Directory').then((module) => ({ default: module.SchoolProfile })));
@@ -373,6 +374,7 @@ export function App() {
         <Route path="parents" element={page(<RoleGate roles={['admin']}><Parents /></RoleGate>)} />
         <Route path="etablissements" element={page(<RoleGate roles={['admin']}><Schools /></RoleGate>)} />
         <Route path="examens-nationaux" element={page(<RoleGate roles={['admin']}><SchoolNationalExams /></RoleGate>)} />
+        <Route path="ministere" element={page(<RoleGate roles={['admin', 'teacher', 'staff']}><SchoolMinistry /></RoleGate>)} />
         <Route path="cantine" element={page(<RoleGate roles={['admin', 'staff']} module="canteen" service="cantine"><Canteen /></RoleGate>)} />
         <Route path="inscriptions" element={page(<RoleGate roles={['admin', 'staff']} module="admissions"><Admissions /></RoleGate>)} />
         <Route path="paiements" element={page(<RoleGate roles={['admin', 'parent', 'staff']} module="payments" service="paiements"><Payments /></RoleGate>)} />

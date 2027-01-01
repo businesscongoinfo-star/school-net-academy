@@ -6,6 +6,7 @@ import { enabledModuleCodesForUser } from '../modules.js';
 import { currentAcademicYear } from '../promotions.js';
 import { reportProfileFor } from '../reportProfiles.js';
 import { isHigherEducationInstitution, normalizeInstitutionType } from '../institution-types.js';
+import { publicCountryPublications } from '../ministryCountry.js';
 
 const router = Router();
 
@@ -165,6 +166,24 @@ router.get('/', asyncHandler(async (req, res) => {
     scheduleKinds: ['Cours', 'TD', 'TP', 'Examen', 'Soutenance'],
     school: get("SELECT name, title FROM users WHERE role = 'admin' AND tenant_id = ? LIMIT 1", schoolIdOf(user)) ?? null,
   });
+}));
+
+// Informations officielles du ministère de tutelle (selon le pays de l'établissement) :
+// nom du ministère, calendrier des examens nationaux publiés et annonces du pays.
+// Lecture seule ; renvoie un état vide si aucun ministère n'est encore actif pour ce pays.
+router.get('/ministry', asyncHandler(async (req, res) => {
+  const schoolId = schoolIdOf(req.user);
+  const tenant = schoolId ? get('SELECT country, country_code FROM tenants WHERE id = ?', schoolId) : null;
+  const code = tenant?.country_code ?? null;
+  if (code) {
+    try {
+      res.json(publicCountryPublications(code));
+      return;
+    } catch {
+      // Aucun ministère actif pour ce pays : état vide plutôt qu'une erreur.
+    }
+  }
+  res.json({ country: tenant?.country ?? null, ministry: null, today: new Date().toISOString().slice(0, 10), exams: [], announcements: [] });
 }));
 
 export default router;

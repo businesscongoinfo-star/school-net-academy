@@ -5,7 +5,7 @@ import {
   Megaphone, Award, Settings, Menu, X, LogOut, ChevronDown, LifeBuoy, BellRing, MessagesSquare,
   Building2, Layers, CalendarDays, Library, UserCheck, CreditCard, BadgeDollarSign,
   ShieldCheck, Sparkles, BarChart3, Search, Sun, Moon, MonitorSmartphone, Keyboard, ReceiptText, Home,
-  UtensilsCrossed, Banknote, ShoppingBag, Clock3, Mail, Phone, UsersRound,
+  UtensilsCrossed, Banknote, ShoppingBag, Clock3, Mail, Phone, UsersRound, Landmark,
 } from 'lucide-react';
 import { clsx } from 'clsx';
 import { useIsFetching, useQuery } from '@tanstack/react-query';
@@ -97,6 +97,7 @@ const SECTIONS: { title: string; items: NavItem[] }[] = [
       { to: '/app/paiements-avances?onglet=encaissements', label: 'Encaissements & retraits', icon: Banknote, roles: ['admin', 'staff'], module: 'finance', service: 'paiements', permission: 'finance.manage' },
       { to: '/app/resultats', label: 'Résultats', icon: Award, roles: ['admin', 'teacher', 'parent', 'staff'], module: 'grades', service: 'notes' },
       { to: '/app/examens-nationaux', label: 'Examens nationaux', icon: ClipboardList, roles: ['admin'] },
+      { to: '/app/ministere', label: 'Ministère de tutelle', icon: Landmark, roles: ['admin', 'teacher', 'staff'] },
       { to: '/app/abonnement', label: 'Abonnement', icon: BadgeDollarSign, roles: ['admin', 'staff'], permission: 'finance.manage' },
       { to: '/app/assistance', label: 'Assistance', icon: LifeBuoy, roles: ['admin', 'parent', 'teacher', 'staff'] },
     ],
