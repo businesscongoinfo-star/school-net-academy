@@ -190,6 +190,18 @@ export const PAGE_TRANSLATIONS: Record<string, UiTranslation> = {
   "Aucun examen publié pour le moment.": ["No exam published yet.", "Hakuna mtihani uliochapishwa bado.", "لا يوجد امتحان منشور حتى الآن.", "Nenhum exame publicado no momento."],
   "Aucune annonce publiée pour le moment.": ["No announcement published yet.", "Hakuna tangazo lililochapishwa bado.", "لا يوجد إعلان منشور حتى الآن.", "Nenhum comunicado publicado no momento."],
   "Publié le {date}": ["Published on {date}", "Imechapishwa tarehe {date}", "نُشر في {date}", "Publicado em {date}"],
+  // Fiche élève : accès aux cours et dérogation temporaire de frais
+  "Accès aux cours & dérogation": ["Course access & waiver", "Ufikiaji wa masomo na msamaha", "الوصول إلى الدروس والإعفاء", "Acesso às aulas e derrogação"],
+  "Dérogation active": ["Waiver active", "Msamaha hai", "الإعفاء نشط", "Derrogação ativa"],
+  "Accès à jour": ["Access up to date", "Ufikiaji sawa", "الوصول محدَّث", "Acesso em dia"],
+  "Accès suspendu": ["Access suspended", "Ufikiaji umesitishwa", "الوصول موقوف", "Acesso suspenso"],
+  "Aucun impayé ne nécessite de dérogation.": ["No unpaid fees require a waiver.", "Hakuna malimbikizo yanayohitaji msamaha.", "لا توجد مستحقات غير مدفوعة تستلزم إعفاءً.", "Nenhuma dívida exige derrogação."],
+  "Des frais impayés suspendent les cours, le tuteur et le pointage par carte.": ["Unpaid fees suspend courses, the tutor and card check-in.", "Malimbikizo yanasimamisha masomo, mwalimu msaidizi na kuingia kwa kadi.", "المستحقات غير المدفوعة توقف الدروس والمعلم والتحضير بالبطاقة.", "As dívidas suspendem as aulas, o tutor e a marcação por cartão."],
+  "Seules la direction et la finance peuvent accorder une dérogation.": ["Only management and finance can grant a waiver.", "Ni uongozi na fedha pekee wanaoweza kutoa msamaha.", "الإدارة والمالية وحدهما يمكنهما منح الإعفاء.", "Apenas a direção e as finanças podem conceder uma derrogação."],
+  "Retirer la dérogation": ["Remove waiver", "Ondoa msamaha", "إزالة الإعفاء", "Retirar derrogação"],
+  "Valable jusqu’au (30 jours maximum)": ["Valid until (30 days maximum)", "Inafaa hadi (siku 30 kiwango cha juu)", "صالح حتى (30 يومًا كحد أقصى)", "Válido até (30 dias no máximo)"],
+  "Valider la dérogation": ["Confirm waiver", "Thibitisha msamaha", "تأكيد الإعفاء", "Confirmar derrogação"],
+  "Accorder une dérogation": ["Grant a waiver", "Toa msamaha", "منح إعفاء", "Conceder uma derrogação"],
   // Examens nationaux : niveaux du pays, recherche par matricule, import de liste
   "{count} élève(s) inscrit(s). {skipped} signalé(s).": ["{count} student(s) registered. {skipped} flagged.", "{count} mwanafunzi wamesajiliwa. {skipped} wamewekwa alama.", "تم تسجيل {count} تلميذ. تم الإبلاغ عن {skipped}.", "{count} aluno(s) inscrito(s). {skipped} sinalizado(s)."],
   "Niveaux du pays": ["Levels in the country", "Ngazi za nchi", "مستويات البلد", "Níveis do país"],

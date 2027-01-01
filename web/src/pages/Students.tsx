@@ -10,7 +10,7 @@ import {
 } from 'lucide-react';
 import { del, get, patch, post, qs, ApiError } from '../lib/api';
 import { isOfflineQueued } from '../lib/offline';
-import type { ListResponse, Meta, SchoolCard, Student, StudentDetail, StudentHistoryResponse } from '../lib/types';
+import type { ListResponse, Meta, SchoolCard, Student, StudentDetail, StudentFeeAccess, StudentHistoryResponse } from '../lib/types';
 import { useAuth } from '../lib/auth';
 import { hasStaffPermission } from '../lib/staff-permissions';
 import { ATTENDANCE_STATUS, PAYMENT_STATUS, STUDENT_STATUS, appreciationOf, labelOf, toneOf } from '../lib/labels';
@@ -924,6 +924,10 @@ function StudentDrawer({
                 </Card>
                 )}
 
+                {data?.feeAccess && !isParent && (
+                  <AccessOverridePanel studentId={studentId as string} feeAccess={data.feeAccess} />
+                )}
+
                 <Card className="card-pad">
                   <div className="label" style={{ marginBottom: 12 }}>{<StaticText source={"Informations"} />}</div>
                   <div className="stack gap-12">
@@ -1092,6 +1096,89 @@ function StudentDrawer({
   );
 }
 
+
+/** Accès aux cours et dérogation temporaire : accordée/retirée par la direction, la finance ou le pointage habilité. */
+function AccessOverridePanel({ studentId, feeAccess }: { studentId: string; feeAccess: StudentFeeAccess }) {
+  const language = useLanguage();
+  const t = (value: string) => translate(language, value);
+  const { user } = useAuth();
+  const { isAdmin } = usePermissions();
+  const toast = useToast();
+  const queryClient = useQueryClient();
+  const canManage = isAdmin
+    || hasStaffPermission(user, 'finance.manage')
+    || hasStaffPermission(user, 'attendance.access_override');
+
+  const [open, setOpen] = useState(false);
+  const [reason, setReason] = useState('');
+  const maxDate = new Date(Date.now() + 30 * 86_400_000).toISOString().slice(0, 10);
+  const [validUntil, setValidUntil] = useState(maxDate);
+
+  const applyAccess = (access: StudentFeeAccess) => {
+    queryClient.setQueryData<StudentDetail>(['student', studentId], (current) =>
+      current ? { ...current, feeAccess: access } : current);
+  };
+  const grant = useMutation({
+    mutationFn: () => post<{ access: StudentFeeAccess }>(
+      `/cards/${encodeURIComponent(studentId)}/access-override`, { reason: reason.trim(), validUntil }),
+    onSuccess: (res) => {
+      applyAccess(res.access); setOpen(false); setReason('');
+      toast.success('Dérogation accordée', 'L’élève retrouve l’accès temporairement.');
+    },
+    onError: (err) => toast.error('Dérogation impossible', err instanceof ApiError ? err.message : 'Veuillez réessayer.'),
+  });
+  const revoke = useMutation({
+    mutationFn: () => del<{ access: StudentFeeAccess }>(`/cards/${encodeURIComponent(studentId)}/access-override`),
+    onSuccess: (res) => {
+      applyAccess(res.access);
+      toast.success('Dérogation retirée', 'L’accès suit de nouveau l’état des paiements.');
+    },
+    onError: (err) => toast.error('Retrait impossible', err instanceof ApiError ? err.message : 'Veuillez réessayer.'),
+  });
+
+  const { allowed } = feeAccess;
+  const isDerog = feeAccess.status === 'derogation';
+  const busy = grant.isPending || revoke.isPending;
+
+  return <Card className="card-pad">
+    <div className="row" style={{ justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
+      <span className="label">{t('Accès aux cours & dérogation')}</span>
+      <Badge tone={allowed ? (isDerog ? 'warning' : 'primary') : 'danger'}>
+        {allowed ? (isDerog ? t('Dérogation active') : t('Accès à jour')) : t('Accès suspendu')}
+      </Badge>
+    </div>
+    {isDerog && feeAccess.override?.validUntil
+      ? <p className="tiny muted">{t('Dérogation en vigueur jusqu’au')} {feeAccess.override.validUntil}.</p>
+      : allowed
+        ? <p className="tiny muted">{t('Aucun impayé ne nécessite de dérogation.')}</p>
+        : <p className="tiny muted">{t('Des frais impayés suspendent les cours, le tuteur et le pointage par carte.')}</p>}
+
+    {!canManage
+      ? <p className="tiny muted mt-8">{t('Seules la direction et la finance peuvent accorder une dérogation.')}</p>
+      : isDerog
+        ? <Button variant="secondary" className="mt-8" onClick={() => revoke.mutate()} disabled={busy}>
+            {t('Retirer la dérogation')}
+          </Button>
+        : !allowed
+          ? (open
+              ? <form className="stack gap-10 mt-8" onSubmit={(event) => { event.preventDefault(); if (reason.trim().length >= 5) grant.mutate(); }}>
+                  <Field label={t('Motif de la dérogation')}>
+                    <Textarea rows={2} required minLength={5} maxLength={300} value={reason}
+                      onChange={(event) => setReason(event.target.value)} />
+                  </Field>
+                  <Field label={t('Valable jusqu’au (30 jours maximum)')}>
+                    <Input type="date" required value={validUntil} max={maxDate}
+                      onChange={(event) => setValidUntil(event.target.value)} />
+                  </Field>
+                  <div className="row gap-8">
+                    <Button type="submit" disabled={busy || reason.trim().length < 5}>{t('Valider la dérogation')}</Button>
+                    <Button type="button" variant="secondary" onClick={() => setOpen(false)}>{t('Annuler')}</Button>
+                  </div>
+                </form>
+              : <Button className="mt-8" onClick={() => setOpen(true)} disabled={busy}>{t('Accorder une dérogation')}</Button>)
+          : null}
+  </Card>;
+}
 
 function InfoRow({ icon: Icon, label, value }: { icon: typeof Phone; label: string; value: React.ReactNode }) {
   return (
