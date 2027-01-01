@@ -7106,6 +7106,59 @@ kbd {
   margin-bottom: 6px;
 }
 
+/* En-tête institutionnel de l'espace ministère */
+.ministry-shell .ministry-gov-header {
+  display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; flex-wrap: wrap;
+  padding: 20px 22px; border-radius: 18px; color: #fff;
+  background: radial-gradient(120% 160% at 0% 0%, #1a3d90 0%, #1d4390 48%, #142f66 100%);
+  box-shadow: 0 16px 36px rgba(20, 47, 102, 0.22);
+}
+.ministry-shell .ministry-gov-brand { display: flex; align-items: flex-start; gap: 14px; min-width: 0; flex: 1 1 320px; }
+.ministry-shell .ministry-gov-logout.btn { align-self: flex-start; flex: none; }
+.ministry-shell .ministry-emblem {
+  display: grid; place-items: center; flex: none; width: 52px; height: 52px; border-radius: 14px;
+  background: rgba(255, 255, 255, 0.14); border: 1px solid rgba(255, 255, 255, 0.28); color: #fff;
+}
+.ministry-shell .ministry-gov-titles { min-width: 0; }
+.ministry-shell .ministry-gov-eyebrow {
+  margin: 0 0 2px; font-size: 0.72rem; letter-spacing: 0.12em; text-transform: uppercase;
+  font-weight: 700; color: #bcd0f5;
+}
+.ministry-shell .ministry-gov-header h1 { margin: 0; color: #fff; font-size: clamp(1.15rem, 2.4vw, 1.6rem); line-height: 1.2; }
+.ministry-shell .ministry-gov-sub { margin: 4px 0 0; color: #d6e0f4; font-size: 0.9rem; }
+.ministry-shell .ministry-gov-logout.btn { background: rgba(255, 255, 255, 0.12); border-color: rgba(255, 255, 255, 0.35); color: #fff; }
+.ministry-shell .ministry-gov-logout.btn:hover { background: rgba(255, 255, 255, 0.2); }
+
+/* Barre d'onglets : onglet actif en bleu institutionnel */
+.ministry-shell .ministry-tabs { border-bottom: 1px solid var(--line); padding-bottom: 12px; }
+.ministry-shell .ministry-tabs .btn-primary { background: #1d4390; border-color: #1d4390; color: #fff; }
+.ministry-shell .ministry-tabs .btn-primary:hover { background: #17336f; border-color: #17336f; }
+
+/* Espace école : page « Ministère de tutelle » (lecture seule) */
+.school-ministry .school-ministry-banner {
+  display: flex; align-items: center; gap: 12px; padding: 14px 16px; border-radius: 14px; color: #fff;
+  background: radial-gradient(120% 160% at 0% 0%, #1a3d90 0%, #1d4390 55%, #142f66 100%);
+  box-shadow: 0 12px 28px rgba(20, 47, 102, 0.18);
+}
+.school-ministry .school-ministry-emblem {
+  display: grid; place-items: center; flex: none; width: 42px; height: 42px; border-radius: 12px;
+  background: rgba(255, 255, 255, 0.14); border: 1px solid rgba(255, 255, 255, 0.28); color: #fff;
+}
+.school-ministry .school-ministry-eyebrow {
+  margin: 0 0 2px; font-size: 0.72rem; letter-spacing: 0.1em; text-transform: uppercase; font-weight: 700; color: #bcd0f5;
+}
+.school-ministry .school-ministry-banner strong { color: #fff; font-size: 1.02rem; line-height: 1.25; }
+.school-ministry .card-head h3 svg { vertical-align: -3px; margin-right: 6px; color: #1d4390; }
+.school-ministry .school-ministry-exams { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+.school-ministry .school-ministry-exams li {
+  display: flex; align-items: center; justify-content: space-between; gap: 12px;
+  padding: 10px 12px; border: 1px solid var(--line); border-left: 3px solid #1d4390; border-radius: 10px;
+}
+.school-ministry .school-ministry-date { white-space: nowrap; color: #1d4390; font-weight: 600; font-size: 0.88rem; }
+.school-ministry .school-ministry-ann { border: 1px solid var(--line); border-radius: 12px; padding: 12px 14px; }
+.school-ministry .school-ministry-ann h4 { margin: 0 0 4px; }
+.school-ministry .school-ministry-ann p { margin: 0; }
+
 /* Tableau de bord ministère : indicateurs, répartition et liste des utilisateurs */
 .ministry-shell .ministry-kpis {
   display: grid;
@@ -7120,13 +7173,15 @@ kbd {
   padding: 14px 16px;
   background: var(--surface);
   border: 1px solid var(--line);
+  border-left: 3px solid #1d4390;
   border-radius: var(--radius-lg);
   box-shadow: var(--shadow-sm);
 }
 .ministry-shell .ministry-kpi strong {
   font-size: 24px;
   letter-spacing: -0.02em;
-  color: var(--ink-900);
+  color: #1d4390;
+  font-variant-numeric: tabular-nums;
 }
 .ministry-shell .ministry-kpi.is-alert {
   border-color: var(--danger-soft);
