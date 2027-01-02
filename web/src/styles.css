@@ -689,6 +689,44 @@ table.table { width: 100%; border-collapse: separate; border-spacing: 0; font-si
 .legend-item { display: flex; align-items: center; gap: 8px; font-size: 12.5px; }
 .legend-dot { width: 8px; height: 8px; border-radius: 3px; flex: none; }
 
+/* ------------------------- Graphiques 3D (WebGL) ------------------------- */
+.chart3d { position: relative; width: 100%; }
+.chart3d-block {
+  height: 260px;
+  border-radius: 14px;
+  background:
+    radial-gradient(130% 110% at 30% 0%, rgba(29, 67, 144, 0.08), transparent 60%),
+    linear-gradient(180deg, #f6f8fc 0%, #eef2f8 100%);
+  border: 1px solid #e6ebf3;
+  overflow: hidden;
+  touch-action: pan-y;
+}
+.chart3d canvas { outline: none; cursor: grab; }
+.chart3d canvas:active { cursor: grabbing; }
+/* Étiquettes et infobulles posées sur la scène 3D (drei <Html>). */
+.chart3d-tip {
+  background: var(--ink-900); color: #fff; border-radius: 9px; white-space: nowrap;
+  padding: 5px 9px; font-size: 12px; box-shadow: var(--shadow-md); pointer-events: none; transform: translateY(-4px);
+}
+.chart3d-axis {
+  color: #51607a; font-size: 11px; font-weight: 600; white-space: nowrap;
+  max-width: 78px; overflow: hidden; text-overflow: ellipsis; pointer-events: none;
+}
+.chart3d-center {
+  position: absolute; inset: 0; display: grid; place-content: center; text-align: center; pointer-events: none;
+}
+.chart3d-center-value { font-family: var(--font-display); font-weight: 600; font-size: 15px; }
+[data-theme='dark'] .chart3d-block {
+  background:
+    radial-gradient(130% 110% at 30% 0%, rgba(93, 140, 255, 0.12), transparent 60%),
+    linear-gradient(180deg, #11151f 0%, #0b0e16 100%);
+  border-color: var(--line-strong);
+}
+[data-theme='dark'] .chart3d-axis { color: #9aa7bd; }
+@media (prefers-reduced-motion: reduce) {
+  .chart3d canvas { cursor: default; }
+}
+
 /* ------------------------------- Dashboard ------------------------------- */
 .hello-card {
   position: relative; overflow: hidden;

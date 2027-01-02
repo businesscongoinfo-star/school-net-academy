@@ -8,6 +8,7 @@ import { Badge, Button, Card, EmptyState, Field, Input, Select, TableSkeleton } 
 import { useToast } from '../components/toast';
 import { StaticText } from '../components/static-text';
 import { AnnouncementsSection, ArretesSection, DossiersSection, ExamsSection, MemberCardsSection, type Permissions } from './ministry/CountrySections';
+import { LevelBars } from '../components/charts';
 
 /**
  * Espace ministère (/ministere) : établissements du pays ou de l'unité, contrôles,
@@ -188,6 +189,12 @@ function DashboardSection() {
     const key = user.unitName ?? __snaT('Sans ministère');
     byUnit.set(key, (byUnit.get(key) ?? 0) + 1);
   });
+  // Effectifs comparés des établissements du périmètre, pour le graphique 3D.
+  const studentsBySchool = [...data.schools]
+    .filter((school) => (school.students ?? 0) > 0)
+    .sort((a, b) => (b.students ?? 0) - (a.students ?? 0))
+    .slice(0, 8)
+    .map((school) => ({ level: school.name, total: school.students ?? 0 }));
 
   return (
     <div className="stack gap-16">
@@ -207,6 +214,12 @@ function DashboardSection() {
           <span className="tiny muted">{__snaT('{value1} jamais contrôlé(s) · {value2} anomalie(s)', { value1: uncontrolled, value2: anomalies })}</span>
         </div>
       </div>
+
+      {studentsBySchool.length > 0 && (
+        <Section title={__snaT('Élèves par établissement')}>
+          <LevelBars data={studentsBySchool} />
+        </Section>
+      )}
 
       <Section title={__snaT('Établissements du périmètre')}>
         {data.schools.length === 0 ? (
