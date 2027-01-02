@@ -41,6 +41,7 @@ import { PUBLIC_COPY } from '../lib/public-languages';
 import { LanguageSelector } from '../components/language-selector';
 import { COUNTRIES, formatCurrency } from '../lib/countries';
 import { formatDate, formatDateTime, formatNumber, initials as initialsOf, relativeTime } from '../lib/format';
+import { RevenueChart, RiskBars } from '../components/charts';
 import { datedFilename, downloadCsv } from '../lib/csv';
 import { prepareBrandingImage } from '../lib/image';
 import type {
@@ -719,6 +720,21 @@ function OverviewTab({
   const kpis = data.kpis;
   const base = kpis.actifs + kpis.essais;
   const conversion = base ? Math.round((kpis.actifs / base) * 100) : 0;
+  // Revenu des abonnements agrégé par mois (6 derniers) pour le graphique 3D.
+  const subsRevenueSeries = (() => {
+    const byMonth = new Map<string, number>();
+    for (const inv of data.invoices ?? []) {
+      if (!inv.createdAt) continue;
+      const month = inv.createdAt.slice(0, 7);
+      byMonth.set(month, (byMonth.get(month) ?? 0) + (inv.amountFcfa ?? inv.amount ?? 0));
+    }
+    return [...byMonth.entries()].sort((a, b) => (a[0] < b[0] ? -1 : 1)).slice(-6).map(([month, total]) => ({ month, total }));
+  })();
+  const tenantStatusBars = [
+    { label: 'Actifs', count: kpis.actifs, tone: 'success' },
+    { label: 'En essai', count: kpis.essais, tone: 'amber' },
+    { label: 'Bloqués', count: kpis.bloques, tone: 'danger' },
+  ];
   const quickLinks: { id: TabId; label: string; icon: typeof Building2 }[] = [
     { id: 'tenants', label: 'Établissements', icon: Building2 },
     { id: 'modules', label: 'Services par établissement', icon: Layers },
@@ -747,6 +763,25 @@ function OverviewTab({
         <StatCard label={__snaT("Revenu mensuel (MRR)")} value={formatCurrency(kpis.mrr, 'XAF')} icon={TrendingUp} tone="primary" foot="Abonnements actifs" />
         <StatCard label={__snaT("Encaissé (30 j)")} value={formatCurrency(kpis.revenue30d, 'XAF')} icon={Wallet} foot={`${formatCurrency(kpis.revenue, 'XAF')} au total`} />
         <StatCard label={__snaT("Abonnés newsletter")} value={formatNumber(kpis.subscribers)} icon={Mail} foot={`${kpis.staff} agents plateforme`} />
+      </div>
+
+      <div className="grid grid-2">
+        <Card className="card-pad">
+          <div className="card-head">
+            <h3>{__snaT('Revenu des abonnements')}</h3>
+            <span className="tiny muted">{__snaT('6 derniers mois')}</span>
+          </div>
+          {subsRevenueSeries.length >= 2
+            ? <RevenueChart data={subsRevenueSeries} />
+            : <p className="tiny muted" style={{ padding: '32px 4px' }}>{__snaT('Données insuffisantes pour le graphique')}</p>}
+        </Card>
+        <Card className="card-pad">
+          <div className="card-head">
+            <h3>{__snaT('Répartition des établissements')}</h3>
+            <span className="tiny muted">{__snaT('Tous établissements confondus')}</span>
+          </div>
+          <RiskBars data={tenantStatusBars} />
+        </Card>
       </div>
 
       {(() => {

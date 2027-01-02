@@ -1,3 +1,4 @@
+import { lazy, Suspense, useState } from 'react';
 import {
   Area, AreaChart, Bar, BarChart, CartesianGrid, Cell, Pie, PieChart,
   ResponsiveContainer, Tooltip, XAxis, YAxis,
@@ -5,6 +6,25 @@ import {
 import { useLanguage, translate } from '../lib/language';
 import { formatMoney, TONES } from '../lib/format';
 import { StaticText } from './static-text';
+
+// Moteur 3D chargé à la demande (Three.js) : n'alourdit pas le bundle initial.
+const Chart3D = lazy(() => import('./charts-3d'));
+
+// Détection WebGL : sur un appareil sans 3D, on garde le graphique 2D.
+let cached3D: boolean | null = null;
+function supports3D(): boolean {
+  if (cached3D !== null) return cached3D;
+  try {
+    const canvas = document.createElement('canvas');
+    cached3D = Boolean(window.WebGLRenderingContext
+      && (canvas.getContext('webgl') || canvas.getContext('experimental-webgl')));
+  } catch { cached3D = false; }
+  return cached3D;
+}
+function useCan3D(): boolean {
+  const [can] = useState(() => supports3D());
+  return can;
+}
 
 
 type TooltipRow = { value?: number | string };
@@ -73,7 +93,7 @@ function MethodTooltip({ active, payload }: TooltipProps) {
   return <TooltipBox rows={[{ name: t(String(row.name ?? '')), value: formatMoney(Number(row.value ?? 0)) }]} />;
 }
 
-export function RevenueChart({ data }: { data: { month: string; total: number }[] }) {
+function RevenueChart2D({ data }: { data: { month: string; total: number }[] }) {
   const language = useLanguage();
   const localizedData = data.map((row) => ({ ...row, month: monthLabel(row.month, language) }));
   return (
@@ -106,7 +126,7 @@ export function RevenueChart({ data }: { data: { month: string; total: number }[
 
 const METHOD_COLORS = [TONES.primary, TONES.info, TONES.amber, TONES.violet, TONES.success, TONES.danger];
 
-export function MethodDonut({ data }: { data: { method: string; total: number; count: number }[] }) {
+function MethodDonut2D({ data }: { data: { method: string; total: number; count: number }[] }) {
   const language = useLanguage();
   const t = (source: string) => translate(language, source);
   const total = data.reduce((sum, row) => sum + row.total, 0);
@@ -144,7 +164,7 @@ export function MethodDonut({ data }: { data: { method: string; total: number; c
   );
 }
 
-export function LevelBars({ data }: { data: { level: string; total: number }[] }) {
+function LevelBars2D({ data }: { data: { level: string; total: number }[] }) {
   const language = useLanguage();
   const t = (source: string) => translate(language, source);
   const localizedData = data.map((row) => ({ ...row, displayLevel: t(row.level) }));
@@ -174,7 +194,7 @@ function RateTooltip({ active, payload, label }: TooltipProps) {
 }
 
 /** Taux de présence mensuel (%). Les mois sans pointage ne sont pas dessinés. */
-export function PresenceChart({ data }: { data: { month: string; presence: number | null }[] }) {
+function PresenceChart2D({ data }: { data: { month: string; presence: number | null }[] }) {
   const language = useLanguage();
   const localizedData = data.map((row) => ({ ...row, month: monthLabel(row.month, language) }));
   return (
@@ -193,7 +213,7 @@ export function PresenceChart({ data }: { data: { month: string; presence: numbe
 }
 
 /** Répartition des risques : critique / élevé / modéré. */
-export function RiskBars({ data }: { data: { label: string; count: number; tone: string }[] }) {
+function RiskBars2D({ data }: { data: { label: string; count: number; tone: string }[] }) {
   const language = useLanguage();
   const t = (source: string) => translate(language, source);
   const localizedData = data.map((row) => ({ ...row, displayLabel: t(row.label) }));
@@ -213,4 +233,34 @@ export function RiskBars({ data }: { data: { label: string; count: number; tone:
       </ResponsiveContainer>
     </div>
   );
+}
+
+
+/* ------------------------- Enrobage 3D (repli 2D) ------------------------- */
+// Chaque graphique s'affiche en 3D (WebGL) par défaut. Pendant le chargement du
+// moteur, ou sur un appareil sans WebGL, la version 2D reste affichée.
+
+export function RevenueChart({ data }: { data: { month: string; total: number }[] }) {
+  if (!useCan3D()) return <RevenueChart2D data={data} />;
+  return <Suspense fallback={<RevenueChart2D data={data} />}><Chart3D kind="revenue" data={data} /></Suspense>;
+}
+
+export function MethodDonut({ data }: { data: { method: string; total: number; count: number }[] }) {
+  if (!useCan3D()) return <MethodDonut2D data={data} />;
+  return <Suspense fallback={<MethodDonut2D data={data} />}><Chart3D kind="methods" data={data} /></Suspense>;
+}
+
+export function LevelBars({ data }: { data: { level: string; total: number }[] }) {
+  if (!useCan3D()) return <LevelBars2D data={data} />;
+  return <Suspense fallback={<LevelBars2D data={data} />}><Chart3D kind="levels" data={data} /></Suspense>;
+}
+
+export function PresenceChart({ data }: { data: { month: string; presence: number | null }[] }) {
+  if (!useCan3D()) return <PresenceChart2D data={data} />;
+  return <Suspense fallback={<PresenceChart2D data={data} />}><Chart3D kind="presence" data={data} /></Suspense>;
+}
+
+export function RiskBars({ data }: { data: { label: string; count: number; tone: string }[] }) {
+  if (!useCan3D()) return <RiskBars2D data={data} />;
+  return <Suspense fallback={<RiskBars2D data={data} />}><Chart3D kind="risk" data={data} /></Suspense>;
 }
